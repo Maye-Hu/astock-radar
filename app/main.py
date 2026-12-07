@@ -1,0 +1,987 @@
+"""FastAPI Web 服务与看板 API。"""
+
+from __future__ import annotations
+
+import base64
+import json
+import re
+import secrets
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.ai.analyzer import (
+    analyze_high_margin_pdf,
+    decide_deep_read,
+    summarize_stock_ai_signal,
+    test_llm_connection,
+)
+from app.ai.explain import explain_stock
+from app.config import CONFIG
+from app.db import (
+    count_deep_reads_today,
+    delete_position,
+    get_conn,
+    get_portfolio_cash,
+    list_positions,
+    set_portfolio_cash,
+    upsert_position,
+    get_llm_settings,
+    init_db,
+    list_sector_cycles,
+    list_sectors,
+    list_source_stats,
+    list_stocks,
+    set_setting,
+    upsert_sector,
+    upsert_stock,
+)
+from app.engine.compare import build_sector_comparison
+from app.engine.conclusion import build_conclusion_card, context_from_bundle
+from app.engine.cycle import SectorRegime
+from app.engine.methods import analyze_methods
+from app.engine.portfolio import build_portfolio
+from app.engine.rank import attach_rank
+from app.engine.risk import assess_stock_risk
+from app.engine.valuation import compute_valuation
+from app.fetchers.sources import rematch_news_pool, run_news_sources, source_health_report
+from app.fetchers.common import normalize_symbol
+from app.fetchers.market_data import list_baostock_industries
+from app.pipeline import (
+    _load_bars,
+    _load_financials,
+    recompute_sector_valuations,
+    sync_all_active,
+    sync_single_stock,
+)
+from app.universe import seed_presets_if_empty
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+_SYNC_LOCK = threading.Lock()
+_SYNC_RUNNING = False
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    seed_presets_if_empty()
+    yield
+
+
+app = FastAPI(title="A股基本面与公开信息估值雷达", version="1.0.0", lifespan=lifespan)
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+# ── 对外访问保护：HTTP Basic 认证 + 只读模式 ──
+_AUTH_USER = CONFIG.web_auth_user
+_AUTH_PASS = CONFIG.web_auth_pass
+_AUTH_ON = bool(_AUTH_USER and _AUTH_PASS)
+_LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", ""}
+# 只读模式下仍放行的 POST：纯计算/只写缓存的只读动作
+_READONLY_POST_ALLOW = ("/simulate", "/explain/", "/api/settings/llm/test")
+
+
+@app.middleware("http")
+async def guard_public_access(request: Request, call_next):
+    client_host = request.client.host if request.client else ""
+    # 经过隧道/反代转发过来的请求一定带 CF-Connecting-IP / X-Forwarded-For，
+    # 即使 TCP 来源是 127.0.0.1 也必须登录，避免公网入口绕过鉴权。
+    proxied = bool(
+        request.headers.get("cf-connecting-ip") or request.headers.get("x-forwarded-for")
+    )
+    if _AUTH_ON and (CONFIG.web_auth_all or proxied or client_host not in _LOCAL_HOSTS):
+        header = request.headers.get("authorization", "")
+        ok = False
+        if header[:6].lower() == "basic ":
+            try:
+                raw = base64.b64decode(header[6:]).decode("utf-8", "ignore")
+                user, _, pwd = raw.partition(":")
+                ok = secrets.compare_digest(user, _AUTH_USER) and secrets.compare_digest(
+                    pwd, _AUTH_PASS
+                )
+            except Exception:
+                ok = False
+        if not ok:
+            return Response(
+                status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="valuation-radar", charset="UTF-8"'},
+                content="需要登录后访问",
+                media_type="text/plain; charset=utf-8",
+            )
+    if CONFIG.readonly_mode and request.method not in ("GET", "HEAD", "OPTIONS"):
+        path = request.url.path
+        if not any(path.endswith(suffix) or suffix in path for suffix in _READONLY_POST_ALLOW):
+            return JSONResponse(
+                status_code=403,
+                content={"detail": "演示模式（READONLY_MODE=true）：抓取、重算与配置修改已关闭"},
+            )
+    return await call_next(request)
+
+
+class AddStocksRequest(BaseModel):
+    sector_id: str
+    symbols_text: str = Field(..., min_length=1)
+    sync_immediately: bool = False
+
+
+class CreateSectorRequest(BaseModel):
+    id: str = Field(..., min_length=2, max_length=40)
+    name: str = Field(..., min_length=1, max_length=60)
+    valuation_template: str = Field(..., pattern="^(manufacturing_pe_dcf|cyclical_pb_roe|growth_peg_ps)$")
+    keywords: list[str] = Field(default_factory=list)
+    description: str = ""
+
+
+class SimulateRequest(BaseModel):
+    growth_pct: float | None = None
+    discount_rate_pct: float | None = None
+    pe_mult: float | None = None
+
+
+class LLMSettingsRequest(BaseModel):
+    base_url: str = Field(..., min_length=5)
+    model: str = Field(..., min_length=1)
+    api_key: str | None = None
+
+
+def _mask_key(k: str) -> str:
+    if not k:
+        return ""
+    if len(k) <= 8:
+        return "*" * len(k)
+    return f"{k[:4]}...{k[-4:]}"
+
+
+def _run_full_sync_bg() -> None:
+    global _SYNC_RUNNING
+    if not _SYNC_LOCK.acquire(blocking=False):
+        return
+    _SYNC_RUNNING = True
+    try:
+        sync_all_active(trigger_type="manual")
+    finally:
+        _SYNC_RUNNING = False
+        _SYNC_LOCK.release()
+
+
+@app.get("/")
+def serve_index():
+    return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.get("/api/overview")
+def get_overview() -> dict[str, Any]:
+    sectors = list_sectors()
+    stocks = list_stocks(include_filtered=True)
+    active = [s for s in stocks if s["status"] == "active"]
+    filtered = [s for s in stocks if s["status"] != "active"]
+    undervalued = [s for s in active if s.get("valuation_status") == "undervalued"]
+    long_dated = [s for s in active if s.get("valuation_status") == "long_dated"]
+    hype_flagged = [s for s in active if s.get("hype_warning")]
+    deep_read_today = count_deep_reads_today()
+    try:
+        health = source_health_report()
+    except Exception:
+        health = {"sources": [], "by_kind": {}, "telegraph_operable": False, "telegraph_note": ""}
+
+    with get_conn() as conn:
+        last_run = conn.execute("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 1").fetchone()
+        events_24h = conn.execute(
+            "SELECT COUNT(*) FROM public_events WHERE created_at >= datetime('now', '-1 day', 'localtime')"
+        ).fetchone()[0]
+
+    llm = get_llm_settings()
+    return {
+        "sectors": sectors,
+        "kpis": {
+            "active_count": len(active),
+            "filtered_count": len(filtered),
+            "undervalued_count": len(undervalued),
+            "long_dated_count": len(long_dated),
+            "hype_warning_count": len(hype_flagged),
+            "deep_read_today": deep_read_today,
+            "deep_read_budget": CONFIG.deep_read_daily_budget,
+            "telegraph_operable": health.get("telegraph_operable"),
+            "telegraph_note": health.get("telegraph_note"),
+            "sparse_source_count": len(health.get("sparse_sources") or []),
+            "recent_events_count": events_24h,
+            "ai_enabled": bool(llm["api_key"]),
+            "ai_model": llm["model"],
+            "sync_running": _SYNC_RUNNING,
+        },
+        "last_run": dict(last_run) if last_run else None,
+        "sector_cycles": list_sector_cycles(),
+        "sources": health.get("sources") or [],
+    }
+
+
+STATUS_CN = {
+    "undervalued": "低估·时间可兑现",
+    "long_dated": "低估但兑现周期长",
+    "fair": "合理",
+    "overvalued": "高估",
+}
+
+
+@app.get("/api/stocks")
+def api_list_stocks(sector_id: str | None = None, include_filtered: bool = False) -> list[dict[str, Any]]:
+    rows = list_stocks(sector_id=sector_id or None, include_filtered=include_filtered)
+    for row in rows:
+        row["status_cn"] = STATUS_CN.get(row.get("valuation_status") or "fair", "")
+        attach_rank(row)
+    return rows
+
+
+def _cycle_label_cn(stage: str | None) -> str:
+    from app.engine.cycle import STAGE_LABELS
+
+    return STAGE_LABELS.get(stage or "", "周期中性")
+
+
+@app.get("/api/rank/top")
+def api_rank_top(limit: int = 10, include_watch: bool = True) -> dict[str, Any]:
+    """按综合「最值得买」评分排序，返回可直接照着买的候选清单。"""
+    rows = [attach_rank(dict(r)) for r in list_stocks(include_filtered=False)]
+    rows = [r for r in rows if r.get("rank_score") is not None]
+    if not include_watch:
+        rows = [r for r in rows if r.get("rank_grade") in ("strong_buy", "buy")]
+    rows.sort(key=lambda r: (-(r.get("rank_score") or 0.0), r.get("symbol") or ""))
+    top = rows[: max(1, min(50, int(limit)))]
+    return {
+        "count": len(top),
+        "items": [
+            {
+                "symbol": r.get("symbol"),
+                "name": r.get("name"),
+                "sector_name": r.get("sector_name"),
+                "rank_score": r.get("rank_score"),
+                "rank_grade": r.get("rank_grade"),
+                "rank_grade_cn": r.get("rank_grade_cn"),
+                "rank_reasons": r.get("rank_reasons"),
+                "rank_penalties": r.get("rank_penalties"),
+                "margin_of_safety_pct": r.get("margin_of_safety_pct"),
+                "time_adjusted_margin_pct": r.get("time_adjusted_margin_pct"),
+                "years_to_target": r.get("years_to_target"),
+                "cycle_stage": r.get("cycle_stage"),
+                "cycle_label": (r.get("cycle") or {}).get("label") or _cycle_label_cn(r.get("cycle_stage")),
+                "time_label": r.get("time_label"),
+                "margin_quality": r.get("margin_quality"),
+                "valuation_status": r.get("valuation_status"),
+                "current_price": r.get("current_price"),
+                "neutral_price": r.get("neutral_price"),
+            }
+            for r in top
+        ],
+    }
+
+
+@app.get("/api/stocks/{symbol}")
+def api_stock_detail(symbol: str) -> dict[str, Any]:
+    return _stock_bundle(symbol)
+
+
+def _stock_bundle(symbol: str) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        st = conn.execute(
+            """
+            SELECT st.*, sc.name AS sector_name, sc.valuation_template
+            FROM stocks st
+            JOIN sectors sc ON sc.id = st.sector_id
+            WHERE st.symbol = ?
+            """,
+            (sym,),
+        ).fetchone()
+        if not st:
+            raise HTTPException(status_code=404, detail=f"未找到股票 {sym}")
+
+        val_row = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (sym,)).fetchone()
+        deep_row = conn.execute("SELECT * FROM deep_reports WHERE symbol = ?", (sym,)).fetchone()
+        fins = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT * FROM financial_snapshots WHERE symbol = ? ORDER BY report_date DESC LIMIT 10",
+                (sym,),
+            ).fetchall()
+        ]
+        bars = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT trade_date, close, pct_chg, turnover_rate, pe_ttm, pb FROM daily_bars WHERE symbol = ? ORDER BY trade_date DESC LIMIT 90",
+                (sym,),
+            ).fetchall()
+        ]
+        bars.reverse()
+        bars_long = [
+            dict(r)
+            for r in conn.execute(
+                "SELECT trade_date, close, pct_chg, turnover_rate, pe_ttm, pb, ps_ttm FROM daily_bars WHERE symbol = ? ORDER BY trade_date DESC LIMIT 760",
+                (sym,),
+            ).fetchall()
+        ]
+        bars_long.reverse()
+        events_rows = conn.execute(
+            """
+            SELECT * FROM public_events
+            WHERE symbol = ? OR (symbol IS NULL AND sector_id = ?)
+            ORDER BY published_at DESC, id DESC
+            LIMIT 30
+            """,
+            (sym, st["sector_id"]),
+        ).fetchall()
+
+    valuation: dict[str, Any] | None = None
+    rank: dict[str, Any] = {"score": None, "grade": "unavailable", "grade_cn": "不可评", "reasons": [], "penalties": [], "components": {}}
+    if val_row:
+        valuation = dict(val_row)
+        valuation["hype_reasons"] = json.loads(valuation.pop("hype_reasons_json") or "[]")
+        valuation["breakdown"] = json.loads(valuation.pop("breakdown_json") or "{}")
+        valuation["status_cn"] = STATUS_CN.get(valuation.get("valuation_status") or "fair", "")
+        valuation["time_plan"] = valuation["breakdown"].get("time_plan") or {}
+        deep_row_flat = dict(deep_row) if deep_row else {}
+        rank_input = {
+            **valuation,
+            "deep_verdict": deep_row_flat.get("verdict"),
+            "margin_credibility": deep_row_flat.get("margin_credibility"),
+        }
+        attach_rank(rank_input)
+        rank = {
+            "score": rank_input.get("rank_score"),
+            "grade": rank_input.get("rank_grade"),
+            "grade_cn": rank_input.get("rank_grade_cn"),
+            "reasons": rank_input.get("rank_reasons") or [],
+            "penalties": rank_input.get("rank_penalties") or [],
+            "components": rank_input.get("rank_components") or {},
+        }
+
+    events = []
+    for r in events_rows:
+        ev = dict(r)
+        ev["catalysts"] = json.loads(ev.pop("ai_catalysts_json") or "[]")
+        ev["risks"] = json.loads(ev.pop("ai_risks_json") or "[]")
+        events.append(ev)
+
+    deep_report: dict[str, Any] | None = None
+    if deep_row:
+        deep_report = dict(deep_row)
+        deep_report["catalysts"] = json.loads(deep_report.pop("catalysts_json") or "[]")
+        deep_report["risks"] = json.loads(deep_report.pop("risks_json") or "[]")
+
+    cycle: dict[str, Any] | None = None
+    with get_conn() as conn:
+        cycle_row = conn.execute("SELECT * FROM sector_cycles WHERE sector_id = ?", (st["sector_id"],)).fetchone()
+    if cycle_row:
+        payload = json.loads(cycle_row["payload_json"] or "{}")
+        cycle = payload if isinstance(payload, dict) else dict(cycle_row)
+        cycle.setdefault("stage", cycle_row["stage"])
+        cycle.setdefault("label", cycle_row["label"])
+
+    gate: dict[str, Any] = {"allowed": False, "tier": "", "reason": "无估值数据", "reasons": []}
+    if valuation:
+        gate = decide_deep_read(
+            margin_raw_pct=valuation.get("margin_raw_pct") or valuation.get("margin_of_safety_pct"),
+            margin_time_adj_pct=valuation.get("time_adjusted_margin_pct") or valuation.get("margin_of_safety_pct"),
+            years_to_target=valuation.get("years_to_target"),
+            cycle_stage=valuation.get("cycle_stage") or (cycle or {}).get("stage"),
+            peak_low_pe=bool(valuation.get("peak_low_pe")),
+            margin_quality=valuation.get("margin_quality") or "medium",
+            valuation_status=valuation.get("valuation_status") or "fair",
+        )
+
+    methods_bundle = analyze_methods(bars_long, fins, valuation, template=st["valuation_template"] or "manufacturing_pe_dcf")
+    risk_bundle = assess_stock_risk(
+        fins,
+        bars_long,
+        {**valuation, "methods": methods_bundle.get("methods")} if valuation else None,
+        _benchmark_returns(),
+    )
+
+    bundle = {
+        "stock": dict(st),
+        "rank": rank,
+        "methods": methods_bundle.get("methods"),
+        "sensitivity": methods_bundle.get("sensitivity"),
+        "scenarios": methods_bundle.get("scenarios"),
+        "method_inputs": methods_bundle.get("inputs"),
+        "risk": risk_bundle,
+        "valuation": valuation,
+        "deep_report": deep_report,
+        "sector_cycle": cycle,
+        "deep_read_gate": gate,
+        "financials": fins,
+        "bars": bars,
+        "events": events,
+    }
+    bundle["conclusion"] = build_conclusion_card(context_from_bundle(bundle))
+    return bundle
+
+
+@app.get("/api/conclusion/{symbol}")
+def api_conclusion(symbol: str) -> dict[str, Any]:
+    """投资分析结论卡片：纯规则生成，不依赖 AI Key。"""
+    return _stock_bundle(symbol)["conclusion"]
+
+
+@app.post("/api/explain/{symbol}")
+def api_explain(symbol: str, force: bool = False) -> dict[str, Any]:
+    """AI 一键解读：把一只股票的全部数据翻译成大白话。"""
+    bundle = _stock_bundle(symbol)
+    ctx = context_from_bundle(bundle)
+    card = bundle["conclusion"]
+    return explain_stock(normalize_symbol(symbol), ctx, card, force=force)
+
+
+@app.post("/api/stocks/{symbol}/simulate")
+def api_simulate_valuation(symbol: str, req: SimulateRequest) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        st = conn.execute(
+            """
+            SELECT st.symbol, st.sector_id, sc.valuation_template
+            FROM stocks st JOIN sectors sc ON sc.id = st.sector_id
+            WHERE st.symbol = ?
+            """,
+            (sym,),
+        ).fetchone()
+        if not st:
+            raise HTTPException(status_code=404, detail="股票不存在")
+
+        peer_rows = conn.execute(
+            """
+            SELECT v.pe_ttm, v.pb, v.ps_ttm
+            FROM valuations v
+            JOIN stocks st ON st.symbol = v.symbol
+            WHERE st.sector_id = ? AND st.status = 'active'
+            """,
+            (st["sector_id"],),
+        ).fetchall()
+
+    with get_conn() as conn:
+        cycle_row = conn.execute("SELECT payload_json FROM sector_cycles WHERE sector_id = ?", (st["sector_id"],)).fetchone()
+    regime = None
+    if cycle_row:
+        try:
+            regime = SectorRegime.from_any(json.loads(cycle_row["payload_json"] or "{}"))
+        except Exception:
+            regime = None
+
+    peers = {
+        "pe": [r["pe_ttm"] for r in peer_rows if r["pe_ttm"] and r["pe_ttm"] > 0],
+        "pb": [r["pb"] for r in peer_rows if r["pb"] and r["pb"] > 0],
+        "ps": [r["ps_ttm"] for r in peer_rows if r["ps_ttm"] and r["ps_ttm"] > 0],
+    }
+    bars = _load_bars(sym)
+    fins = _load_financials(sym)
+    ai_adj, has_pos = summarize_stock_ai_signal(sym, st["sector_id"])
+    overrides: dict[str, float] = {}
+    if req.growth_pct is not None:
+        overrides["growth_pct"] = req.growth_pct
+    if req.discount_rate_pct is not None:
+        overrides["discount_rate_pct"] = req.discount_rate_pct
+    if req.pe_mult is not None:
+        overrides["pe_mult"] = req.pe_mult
+
+    return compute_valuation(
+        symbol=sym,
+        template_used=st["valuation_template"],
+        bars=bars,
+        financials=fins,
+        peer_multiples=peers,
+        ai_growth_adj_pct=ai_adj,
+        has_positive_earnings_catalyst=has_pos,
+        overrides=overrides,
+        sector_regime=regime,
+        hurdle_rate_pct=CONFIG.hurdle_rate_pct,
+    )
+
+
+@app.post("/api/stocks")
+def api_add_stocks(req: AddStocksRequest) -> dict[str, Any]:
+    tokens = [t.strip() for t in re.split(r"[\s,;，；]+", req.symbols_text) if t.strip()]
+    added: list[str] = []
+    invalid: list[str] = []
+    for tok in tokens:
+        try:
+            sym = normalize_symbol(tok)
+            upsert_stock(symbol=sym, name="", sector_id=req.sector_id)
+            added.append(sym)
+        except ValueError:
+            invalid.append(tok)
+
+    synced: list[dict[str, Any]] = []
+    if req.sync_immediately and added:
+        for sym in added[:5]:
+            try:
+                synced.append(sync_single_stock(sym))
+            except Exception as e:
+                synced.append({"symbol": sym, "error": str(e)})
+    return {"added": added, "invalid": invalid, "synced": synced}
+
+
+@app.delete("/api/stocks/{symbol}")
+def api_delete_stock(symbol: str) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        cur = conn.execute("DELETE FROM stocks WHERE symbol = ?", (sym,))
+    if cur.rowcount == 0:
+        raise HTTPException(status_code=404, detail="股票不存在")
+    return {"deleted": sym}
+
+
+@app.post("/api/sectors")
+def api_create_sector(req: CreateSectorRequest) -> dict[str, Any]:
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", req.id.strip().lower())
+    upsert_sector(
+        sector_id=clean_id,
+        name=req.name.strip(),
+        valuation_template=req.valuation_template,
+        keywords=[k.strip() for k in req.keywords if k.strip()],
+        description=req.description.strip(),
+        is_preset=False,
+    )
+    return {"id": clean_id, "name": req.name.strip()}
+
+
+@app.get("/api/industries/baostock")
+def api_list_industries(keyword: str = "") -> list[dict[str, Any]]:
+    rows = list_baostock_industries()
+    grouped: dict[str, list[dict[str, str]]] = {}
+    for r in rows:
+        ind = r["industry"]
+        if keyword and keyword not in ind and keyword not in r["name"]:
+            continue
+        grouped.setdefault(ind, []).append({"symbol": r["symbol"], "name": r["name"]})
+    return [
+        {"industry": k, "count": len(v), "samples": v[:20]}
+        for k, v in sorted(grouped.items(), key=lambda x: -len(x[1]))[:40]
+    ]
+
+
+@app.post("/api/stocks/{symbol}/deep-read")
+def api_deep_read_stock(symbol: str, force: bool = True, override_gate: bool = False) -> dict[str, Any]:
+    """手动精读。默认尊重闸门（低成本档位），override_gate=true 时忽略门槛强制全文精读。"""
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        st = conn.execute("SELECT symbol, name, sector_id FROM stocks WHERE symbol = ?", (sym,)).fetchone()
+        val = conn.execute(
+            """
+            SELECT current_price, neutral_price, margin_of_safety_pct, margin_raw_pct,
+                   time_adjusted_margin_pct, years_to_target, margin_quality,
+                   cycle_stage, cycle_json, peak_low_pe, valuation_status, breakdown_json
+            FROM valuations WHERE symbol = ?
+            """,
+            (sym,),
+        ).fetchone()
+    if not st:
+        raise HTTPException(status_code=404, detail="股票不存在")
+    if not get_llm_settings().get("api_key"):
+        raise HTTPException(status_code=400, detail="未配置 AI API Key，无法做基本面精读")
+
+    plan: dict[str, Any] = {}
+    norm_eps: dict[str, Any] | None = None
+    cycle: dict[str, Any] = {}
+    if val:
+        try:
+            breakdown = json.loads(val["breakdown_json"] or "{}")
+        except (TypeError, ValueError):
+            breakdown = {}
+        plan = (breakdown.get("time_plan") or {}) if isinstance(breakdown, dict) else {}
+        norm_eps = (breakdown.get("normalized_eps") or None) if isinstance(breakdown, dict) else None
+        try:
+            cycle = json.loads(val["cycle_json"] or "{}")
+        except (TypeError, ValueError):
+            cycle = {}
+
+    gate = decide_deep_read(
+        margin_raw_pct=(val["margin_raw_pct"] or val["margin_of_safety_pct"]) if val else None,
+        margin_time_adj_pct=(val["time_adjusted_margin_pct"] or val["margin_of_safety_pct"]) if val else None,
+        years_to_target=val["years_to_target"] if val else None,
+        cycle_stage=val["cycle_stage"] if val else None,
+        peak_low_pe=bool(val["peak_low_pe"]) if val else False,
+        margin_quality=(val["margin_quality"] or "medium") if val else "medium",
+        valuation_status=(val["valuation_status"] or "fair") if val else "fair",
+    )
+    if not gate.get("allowed"):
+        if not override_gate:
+            return {"skipped": True, "gate": gate, "message": gate.get("reason")}
+        gate = {"allowed": True, "tier": "full", "reason": "人工强制全文精读", "reasons": ["人工覆盖闸门"],
+                "max_chars": CONFIG.deep_read_max_chars_full, "max_pages": CONFIG.deep_read_max_pages_full}
+
+    res = analyze_high_margin_pdf(
+        symbol=sym,
+        stock_name=st["name"],
+        current_price=val["current_price"] if val else None,
+        neutral_price=val["neutral_price"] if val else None,
+        margin_pct=(val["margin_raw_pct"] or val["margin_of_safety_pct"]) if val else None,
+        force=force,
+        gate=gate,
+        time_plan=plan,
+        cycle=cycle,
+        normalized_eps=norm_eps,
+    )
+    if not res:
+        raise HTTPException(status_code=400, detail="未找到可解析的公告/年报 PDF")
+    recompute_sector_valuations(st["sector_id"])
+    return {**res, "gate": gate}
+
+
+@app.post("/api/sync/stock/{symbol}")
+def api_sync_single(symbol: str) -> dict[str, Any]:
+    try:
+        return sync_single_stock(symbol)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.post("/api/sync/all")
+def api_sync_all(background_tasks: BackgroundTasks) -> dict[str, Any]:
+    if _SYNC_RUNNING:
+        return {"started": False, "message": "已有同步任务正在后台运行"}
+    background_tasks.add_task(_run_full_sync_bg)
+    return {"started": True, "message": "已启动全池抓取与估值更新"}
+
+
+@app.post("/api/recompute")
+def api_recompute_all() -> dict[str, Any]:
+    cnt = recompute_sector_valuations(None)
+    return {"recomputed": cnt}
+
+
+@app.get("/api/sources/health")
+def api_sources_health() -> dict[str, Any]:
+    return source_health_report()
+
+
+@app.post("/api/sources/refresh")
+def api_sources_refresh(include_slow: bool = True) -> dict[str, Any]:
+    sectors = list_sectors()
+    res = run_news_sources(sectors, include_slow=include_slow)
+    res["rematched"] = rematch_news_pool(sectors)
+    return res
+
+
+@app.get("/api/sources/stats")
+def api_sources_stats() -> list[dict[str, Any]]:
+    return list_source_stats()
+
+
+@app.get("/api/sectors/cycles")
+def api_sector_cycles() -> list[dict[str, Any]]:
+    return list_sector_cycles()
+
+
+@app.get("/api/sync/status")
+def api_sync_status() -> dict[str, Any]:
+    with get_conn() as conn:
+        runs = [dict(r) for r in conn.execute("SELECT * FROM sync_runs ORDER BY id DESC LIMIT 10").fetchall()]
+    return {"running": _SYNC_RUNNING, "runs": runs}
+
+
+@app.get("/api/settings/llm")
+def api_get_llm_settings() -> dict[str, Any]:
+    cfg = get_llm_settings()
+    return {
+        "base_url": cfg["base_url"],
+        "model": cfg["model"],
+        "has_key": bool(cfg["api_key"]),
+        "masked_key": _mask_key(cfg["api_key"]),
+    }
+
+
+@app.post("/api/settings/llm")
+def api_update_llm_settings(req: LLMSettingsRequest) -> dict[str, Any]:
+    set_setting("llm_base_url", req.base_url.strip().rstrip("/"))
+    set_setting("llm_model", req.model.strip())
+    if req.api_key is not None and req.api_key.strip():
+        set_setting("llm_api_key", req.api_key.strip())
+    cfg = get_llm_settings()
+    return {
+        "saved": True,
+        "base_url": cfg["base_url"],
+        "model": cfg["model"],
+        "has_key": bool(cfg["api_key"]),
+        "masked_key": _mask_key(cfg["api_key"]),
+    }
+
+
+@app.post("/api/settings/llm/test")
+def api_test_llm_settings(req: LLMSettingsRequest) -> dict[str, Any]:
+    cfg = get_llm_settings()
+    key = (req.api_key or "").strip() or cfg["api_key"]
+    ok, msg = test_llm_connection(req.base_url.strip(), key, req.model.strip())
+    return {"ok": ok, "message": msg}
+
+
+# ---------------- 行业比较 / 多方法估值 / 组合 / 风险 ----------------
+
+_BENCH_CACHE: dict[str, Any] = {"ts": 0.0, "rets": None}
+
+
+def _benchmark_returns() -> list[float] | None:
+    """全池等权日收益，作为 Beta 与组合基准（10 分钟缓存）。"""
+    import time as _time
+
+    now = _time.time()
+    if _BENCH_CACHE["rets"] is not None and now - float(_BENCH_CACHE["ts"]) < 600:
+        return _BENCH_CACHE["rets"]  # type: ignore[return-value]
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT symbol, trade_date, close FROM daily_bars
+            WHERE date(trade_date) >= date((SELECT MAX(trade_date) FROM daily_bars), '-420 day')
+            ORDER BY trade_date
+            """
+        ).fetchall()
+    by_date: dict[str, dict[str, float]] = {}
+    prev: dict[str, float] = {}
+    for r in rows:
+        sym, d, c = r["symbol"], r["trade_date"], r["close"]
+        if not c:
+            continue
+        p0 = prev.get(sym)
+        if p0 and p0 > 0:
+            by_date.setdefault(d, {})[sym] = c / p0 - 1
+        prev[sym] = c
+    rets = []
+    for d in sorted(by_date):
+        vals = list(by_date[d].values())
+        if vals:
+            rets.append(sum(vals) / len(vals))
+    _BENCH_CACHE["rets"] = rets or None
+    _BENCH_CACHE["ts"] = now
+    return _BENCH_CACHE["rets"]  # type: ignore[return-value]
+
+
+def _sector_member_rows(sector_id: str) -> list[dict[str, Any]]:
+    stocks = list_stocks(sector_id=sector_id, include_filtered=True)
+    out = []
+    for st in stocks:
+        with get_conn() as conn:
+            val = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (st["symbol"],)).fetchone()
+            fin = conn.execute(
+                "SELECT * FROM financial_snapshots WHERE symbol = ? ORDER BY report_date DESC LIMIT 1",
+                (st["symbol"],),
+            ).fetchone()
+        v = dict(val) if val else {}
+        f = dict(fin) if fin else {}
+        row = {
+            "symbol": st["symbol"],
+            "name": st["name"],
+            "status": st.get("status"),
+            "price": v.get("current_price"),
+            "pe": v.get("pe_ttm"),
+            "pb": v.get("pb"),
+            "ps": v.get("ps_ttm"),
+            "pe_pct": v.get("pe_percentile_5y"),
+            "pb_pct": v.get("pb_percentile_5y"),
+            "margin_raw": v.get("margin_raw_pct") if v.get("margin_raw_pct") is not None else v.get("margin_of_safety_pct"),
+            "margin_time_adj": v.get("time_adjusted_margin_pct"),
+            "years_to_target": v.get("years_to_target"),
+            "margin_quality": v.get("margin_quality"),
+            "cycle_stage": v.get("cycle_stage"),
+            "valuation_status": v.get("valuation_status"),
+            "rank_score": v.get("rank_score"),
+            "roe": f.get("roe"),
+            "yoy_deducted": f.get("yoy_deducted_profit"),
+            "yoy_rev": f.get("yoy_rev"),
+            "debt_ratio": f.get("debt_ratio"),
+            "ocf": f.get("ocf"),
+            "net_profit": f.get("net_profit"),
+            "report_date": f.get("report_date"),
+        }
+        attach_rank({**v, "rank_score": None})
+        ranked = {
+            "margin_time_adj_pct": row["margin_time_adj"],
+            "margin_raw_pct": row["margin_raw"],
+            "years_to_target": row["years_to_target"],
+            "cycle_stage": row["cycle_stage"],
+            "margin_quality": row["margin_quality"],
+            "hype_warning": v.get("hype_warning"),
+            "valuation_status": row["valuation_status"],
+        }
+        attach_rank(ranked)
+        row["rank_score"] = ranked.get("rank_score")
+        out.append(row)
+    return out
+
+
+@app.get("/api/compare/{sector_id}")
+def api_sector_compare(sector_id: str) -> dict[str, Any]:
+    sectors = {s["id"]: s for s in list_sectors()}
+    if sector_id not in sectors:
+        raise HTTPException(status_code=404, detail=f"未找到赛道 {sector_id}")
+    rows = _sector_member_rows(sector_id)
+    return build_sector_comparison(sectors[sector_id], rows)
+
+
+@app.get("/api/compare")
+def api_compare_overview() -> list[dict[str, Any]]:
+    """所有赛道各自的最优标的与赛道内估值中位，用于快速找行业里的性价比。"""
+    out = []
+    for sec in list_sectors():
+        rows = _sector_member_rows(sec["id"])
+        if not rows:
+            continue
+        comp = build_sector_comparison(sec, rows)
+        out.append(
+            {
+                "sector_id": sec["id"],
+                "sector_name": sec["name"],
+                "medians": comp["medians"],
+                "summary": comp["summary"],
+                "count": comp["summary"]["count"],
+            }
+        )
+    return out
+
+
+@app.get("/api/methods/{symbol}")
+def api_stock_methods(symbol: str) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        st = conn.execute(
+            "SELECT st.*, sc.valuation_template FROM stocks st JOIN sectors sc ON sc.id = st.sector_id WHERE st.symbol = ?",
+            (sym,),
+        ).fetchone()
+        if not st:
+            raise HTTPException(status_code=404, detail=f"未找到股票 {sym}")
+        val = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (sym,)).fetchone()
+    valuation = dict(val) if val else None
+    if valuation:
+        valuation["breakdown"] = json.loads(valuation.pop("breakdown_json") or "{}")
+    bars = _load_bars(sym, limit=760)
+    fins = _load_financials(sym, limit=10)
+    return analyze_methods(bars, fins, valuation, template=st["valuation_template"] or "manufacturing_pe_dcf")
+
+
+@app.get("/api/risk/overview")
+def api_risk_overview(limit: int = 12) -> dict[str, Any]:
+    stocks = list_stocks(include_filtered=True)
+    bench = _benchmark_returns()
+    items = []
+    for st in stocks:
+        with get_conn() as conn:
+            val = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (st["symbol"],)).fetchone()
+        valuation = dict(val) if val else None
+        if valuation:
+            valuation["breakdown"] = json.loads(valuation.pop("breakdown_json") or "{}")
+        bars = _load_bars(st["symbol"], limit=760)
+        fins = _load_financials(st["symbol"], limit=10)
+        r = assess_stock_risk(fins, bars, valuation, bench)
+        items.append(
+            {
+                "symbol": st["symbol"],
+                "name": st["name"],
+                "sector_id": st["sector_id"],
+                "risk_score": r["risk_score"],
+                "risk_grade": r["risk_grade"],
+                "risk_grade_cn": r["risk_grade_cn"],
+                "dimension_scores": r["dimension_scores"],
+                "top_flags": [f["text"] for f in r["flags"] if f["level"] != "low"][:3],
+                "metrics": r["metrics"],
+                "margin_time_adj_pct": (valuation or {}).get("time_adjusted_margin_pct"),
+                "pe_percentile_5y": (valuation or {}).get("pe_percentile_5y"),
+            }
+        )
+    items.sort(key=lambda x: -x["risk_score"])
+    high = [i for i in items if i["risk_grade"] == "high"]
+    grade_counts = {"high": 0, "medium": 0, "low": 0}
+    for i in items:
+        grade_counts[i["risk_grade"]] = grade_counts.get(i["risk_grade"], 0) + 1
+    return {
+        "count": len(items),
+        "high_risk_count": len(high),
+        "grade_counts": grade_counts,
+        "items": items[:limit],
+        "all_count": len(items),
+    }
+
+
+@app.get("/api/risk/{symbol}")
+def api_stock_risk(symbol: str) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    with get_conn() as conn:
+        st = conn.execute("SELECT * FROM stocks WHERE symbol = ?", (sym,)).fetchone()
+        if not st:
+            raise HTTPException(status_code=404, detail=f"未找到股票 {sym}")
+        val = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (sym,)).fetchone()
+    valuation = dict(val) if val else None
+    if valuation:
+        valuation["breakdown"] = json.loads(valuation.pop("breakdown_json") or "{}")
+    bars = _load_bars(sym, limit=760)
+    fins = _load_financials(sym, limit=10)
+    out = assess_stock_risk(fins, bars, valuation, _benchmark_returns())
+    out["symbol"] = sym
+    out["name"] = st["name"]
+    out["sector_id"] = st["sector_id"]
+    return out
+
+
+class PositionRequest(BaseModel):
+    symbol: str
+    shares: float = Field(gt=0)
+    cost_price: float = Field(ge=0)
+    note: str = ""
+
+
+class CashRequest(BaseModel):
+    amount: float = 0.0
+
+
+@app.get("/api/portfolio")
+def api_portfolio() -> dict[str, Any]:
+    positions = list_positions()
+    if not positions:
+        return {"positions": [], "totals": {"market_value": 0, "cost": 0, "pnl": 0, "pnl_pct": None, "cash": get_portfolio_cash(), "position_count": 0},
+                "concentration": {"top1_pct": 0, "top5_pct": 0, "sector_hhi": 0, "sector_weights": []},
+                "performance": {"portfolio": {}, "benchmark": {}, "alpha_pct": None, "nav_series": []},
+                "warnings": ["暂无持仓，添加持仓后生成组合曲线与集中度分析"]}
+    stocks = {s["symbol"]: s for s in list_stocks(include_filtered=True)}
+    sector_names = {s["id"]: s["name"] for s in list_sectors()}
+    bars_map: dict[str, list[dict[str, Any]]] = {}
+    with get_conn() as conn:
+        for p in positions:
+            rows = conn.execute(
+                "SELECT trade_date, close FROM daily_bars WHERE symbol = ? ORDER BY trade_date DESC LIMIT 260",
+                (p["symbol"],),
+            ).fetchall()
+            bars_map[p["symbol"]] = [dict(r) for r in reversed(rows)]
+        # 基准需要全池
+        all_rows = conn.execute(
+            """
+            SELECT symbol, trade_date, close FROM daily_bars
+            WHERE date(trade_date) >= date((SELECT MAX(trade_date) FROM daily_bars), '-320 day')
+            ORDER BY trade_date
+            """
+        ).fetchall()
+    pool: dict[str, list[dict[str, Any]]] = {}
+    for r in all_rows:
+        pool.setdefault(r["symbol"], []).append(dict(r))
+    merged = {**pool, **bars_map}
+    result = build_portfolio(positions, merged, stocks, sector_names, get_portfolio_cash())
+    return result
+
+
+@app.post("/api/portfolio")
+def api_portfolio_add(req: PositionRequest) -> dict[str, Any]:
+    sym = normalize_symbol(req.symbol)
+    upsert_position(sym, req.shares, req.cost_price, req.note)
+    return {"ok": True, "symbol": sym}
+
+
+@app.delete("/api/portfolio/{symbol}")
+def api_portfolio_delete(symbol: str) -> dict[str, Any]:
+    delete_position(normalize_symbol(symbol))
+    return {"ok": True}
+
+
+@app.post("/api/portfolio/cash")
+def api_portfolio_cash(req: CashRequest) -> dict[str, Any]:
+    set_portfolio_cash(req.amount)
+    return {"ok": True, "cash": req.amount}

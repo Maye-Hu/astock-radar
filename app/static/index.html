@@ -1,0 +1,1603 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>A股基本面与公开信息估值雷达</title>
+  <style>
+    :root {
+      --bg: #f4f6f9;
+      --panel: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --green: #059669;
+      --green-soft: #ecfdf5;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --red: #dc2626;
+      --red-soft: #fef2f2;
+      --radius: 10px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+    header {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 12px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+    }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 15px; }
+    .brand span.sub { font-weight: 400; font-size: 12px; color: #94a3b8; }
+    .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border);
+      background: #fff;
+      color: var(--text);
+      padding: 6px 12px;
+      border-radius: 7px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 500;
+      transition: all 0.15s;
+    }
+    button:hover { background: #f8fafc; }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    button.primary:hover { background: #1e40af; }
+    button.dark-btn { background: #1e293b; color: #e2e8f0; border-color: #334155; }
+    button.dark-btn:hover { background: #334155; }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .container { max-width: 1580px; margin: 0 auto; padding: 14px 18px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(120px, 1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+    .kpi {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 10px 14px;
+      box-shadow: var(--shadow);
+    }
+    .kpi .label { color: var(--muted); font-size: 11px; }
+    .kpi .val { font-size: 20px; font-weight: 700; margin-top: 2px; }
+    .kpi .hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+    .source-strip {
+      display: flex; gap: 6px; flex-wrap: wrap; align-items: center;
+      margin: 0 0 12px; font-size: 11px; color: var(--muted);
+    }
+    .source-strip .src {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border);
+      background: #fff; cursor: default;
+    }
+    .source-strip .dot { width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; }
+    .source-strip .dot.ok { background: #059669; }
+    .source-strip .dot.sparse { background: #d97706; }
+    .source-strip .dot.error { background: #dc2626; }
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    .tab {
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--panel);
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tab.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+      font-weight: 600;
+    }
+
+    .workspace {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(380px, 470px);
+      gap: 14px;
+      align-items: start;
+    }
+    @media (max-width: 1120px) {
+      .workspace { grid-template-columns: 1fr; }
+      .kpis { grid-template-columns: repeat(2, 1fr); }
+    }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+    .card-header {
+      padding: 10px 14px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    input, select, textarea {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 9px;
+      font-size: 12px;
+      font-family: inherit;
+      background: #fff;
+      color: var(--text);
+    }
+    .table-wrap { overflow-x: auto; max-height: 72vh; overflow-y: auto; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    .table-wrap > table { min-width: 740px; }
+    th, td { padding: 7px 6px; text-align: left; border-bottom: 1px solid #f1f5f9; white-space: nowrap; }
+    .th-sub { font-weight: 400; font-size: 10px; color: var(--muted); }
+    .mini-table th, .mini-table td { padding: 5px 6px; font-size: 11px; }
+    .mini-table td:last-child, .mini-table th:last-child { white-space: normal; word-break: break-word; min-width: 84px; }
+    .mini-wrap { overflow-x: auto; }
+    .ta-line { margin-top: 3px; display: flex; align-items: center; gap: 5px; }
+    .ta-meta { font-size: 10px; color: var(--muted); max-width: 78px; overflow: hidden; text-overflow: ellipsis; }
+    .rank-score { font-weight: 700; font-size: 13px; color: var(--text); }
+    .rank-bar { height: 6px; border-radius: 999px; background: #f1f5f9; overflow: hidden; }
+    .rank-bar > i { display: block; height: 100%; background: linear-gradient(90deg,#34d399,#fbbf24); }
+    th {
+      background: #f8fafc;
+      color: var(--muted);
+      font-weight: 600;
+      position: sticky;
+      top: 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    tr:hover { background: #f8fafc; }
+    tr.selected { background: var(--primary-soft); }
+
+    .badge {
+      display: inline-block;
+      padding: 2px 7px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 600;
+    }
+    .b-green { background: var(--green-soft); color: var(--green); }
+    .b-amber { background: var(--amber-soft); color: var(--amber); }
+    .b-red { background: var(--red-soft); color: var(--red); }
+    .b-gray { background: #f1f5f9; color: var(--muted); }
+    .b-blue { background: var(--primary-soft); color: var(--primary); }
+
+    .detail-body { padding: 14px; max-height: 76vh; overflow-y: auto; }
+    .range-box {
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      margin-bottom: 12px;
+    }
+    .range-bar {
+      position: relative;
+      height: 10px;
+      background: linear-gradient(90deg, #bbf7d0, #fde68a, #fecaca);
+      border-radius: 999px;
+      margin: 26px 0 34px;
+    }
+    .pin {
+      position: absolute;
+      top: -5px;
+      width: 4px;
+      height: 20px;
+      background: #0f172a;
+      border-radius: 2px;
+      transform: translateX(-50%);
+    }
+    .pin-label {
+      position: absolute;
+      top: -21px;
+      transform: translateX(-50%);
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .sliders {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      background: #f8fafc;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      margin-bottom: 12px;
+    }
+    .slider-item label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); }
+    .slider-item input[type=range] { width: 100%; padding: 0; border: none; }
+
+    .section-title { font-size: 12px; font-weight: 700; margin: 12px 0 6px; color: #334155; }
+    .event-item {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 8px;
+      background: #fff;
+    }
+    .event-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; }
+    .event-title { font-weight: 600; font-size: 12px; color: var(--text); text-decoration: none; }
+    a.event-title:hover { color: var(--primary); text-decoration: underline; }
+    .event-meta { font-size: 11px; color: var(--muted); margin-top: 2px; }
+    .event-ai { font-size: 11px; margin-top: 5px; color: #334155; background: #f8fafc; padding: 5px 8px; border-radius: 6px; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: #fff;
+      border-radius: 12px;
+      width: 520px;
+      max-width: 94vw;
+      padding: 18px;
+      box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+    }
+    .modal h3 { margin: 0 0 12px; font-size: 15px; }
+    .form-row { margin-bottom: 10px; }
+    .form-row label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+    .form-row input, .form-row select, .form-row textarea { width: 100%; }
+    .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .empty-hint { color: var(--muted); text-align: center; padding: 28px 12px; }
+
+    /* ---- 视图切换 ---- */
+    .view-nav { display: flex; gap: 6px; padding: 10px 24px 0; background: #fff; border-bottom: 1px solid var(--line); }
+    .view-nav button { border: none; background: transparent; padding: 9px 16px; font-size: 14px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; font-weight: 600; }
+    .view-nav button.on { color: var(--primary); border-bottom-color: var(--primary); }
+    .view { display: none; }
+    .view.on { display: block; }
+    /* ---- 敏感性矩阵 ---- */
+    .mini-table.heat td { text-align: center; font-variant-numeric: tabular-nums; }
+    .heat-up { background: #ecfdf5; color: #047857; font-weight: 600; }
+    .heat-down { background: #fef2f2; color: #b91c1c; }
+    .heat-base { outline: 2px solid var(--primary); outline-offset: -2px; font-weight: 700; }
+    .grid-title { font-size: 12px; color: var(--muted); margin: 12px 0 6px; }
+    /* ---- 方法与风险 ---- */
+    .quad { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .quad-cheap_good { background: #ecfdf5; color: #047857; }
+    .quad-cheap_weak { background: #fffbeb; color: #b45309; }
+    .quad-rich_good { background: #eff6ff; color: #1d4ed8; }
+    .quad-rich_weak { background: #fef2f2; color: #b91c1c; }
+    .risk-flag { display: flex; gap: 8px; font-size: 12px; padding: 4px 0; border-bottom: 1px dashed #f1f5f9; }
+    .risk-flag .lv { flex: 0 0 34px; font-weight: 700; }
+    .lv-high { color: var(--red); } .lv-medium { color: #b45309; } .lv-low { color: var(--muted); }
+    .metric-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; }
+    .rank-strip { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 8px; align-items: stretch; }
+    .rank-strip .lead { font-size: 12px; font-weight: 700; color: #334155; writing-mode: initial; align-self: center; white-space: nowrap; padding-right: 4px; }
+    .rank-chip { flex: 0 0 auto; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 6px 10px; cursor: pointer; min-width: 148px; }
+    .rank-chip:hover { border-color: var(--primary); }
+    .rank-chip .rc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
+    .rank-chip .rc-name { font-size: 12px; font-weight: 700; color: var(--text); }
+    .rank-chip .rc-score { font-size: 15px; font-weight: 800; }
+    .rank-chip .rc-meta { font-size: 10px; color: var(--muted); margin-top: 2px; }
+    .pf-form { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .pf-form input { width: 110px; }
+
+    /* ---------- 结论卡片 + AI 一键解读（小白向） ---------- */
+    .cc-card { border: 1px solid var(--border); border-radius: 10px; background: linear-gradient(180deg,#f8fafc,#ffffff 40%); padding: 12px 14px 14px; margin-bottom: 14px; border-left: 5px solid var(--muted); }
+    .cc-card.lv-buy { border-left-color: var(--green); }
+    .cc-card.lv-wait { border-left-color: var(--amber); }
+    .cc-card.lv-watch { border-left-color: #64748b; }
+    .cc-card.lv-avoid { border-left-color: var(--red); }
+    .cc-head { display: flex; align-items: flex-start; gap: 10px; flex-wrap: wrap; }
+    .cc-verdict { font-size: 15px; font-weight: 800; padding: 3px 10px; border-radius: 6px; white-space: nowrap; }
+    .cc-verdict.v-buy { background: #dcfce7; color: #15803d; }
+    .cc-verdict.v-wait { background: #fef3c7; color: #b45309; }
+    .cc-verdict.v-watch { background: #e2e8f0; color: #334155; }
+    .cc-verdict.v-avoid { background: #fee2e2; color: #b91c1c; }
+    .cc-headline { flex: 1 1 320px; font-size: 13.5px; line-height: 1.6; color: #0f172a; }
+    .cc-ai { border: 1px solid var(--primary); background: #eef2ff; color: var(--primary); font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
+    .cc-ai:hover { background: var(--primary); color: #fff; }
+    .cc-ai:disabled { opacity: .6; cursor: progress; }
+    .cc-checks { display: grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap: 8px; margin-top: 12px; }
+    .cc-check { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fff; }
+    .cc-check .q { font-size: 11px; color: var(--muted); }
+    .cc-check .a { font-size: 13px; font-weight: 800; margin: 2px 0 4px; }
+    .cc-check .d { font-size: 11px; color: #475569; line-height: 1.55; }
+    .cc-check.t-good { border-top: 3px solid var(--green); }
+    .cc-check.t-good .a { color: var(--green); }
+    .cc-check.t-warn { border-top: 3px solid var(--amber); }
+    .cc-check.t-warn .a { color: #b45309; }
+    .cc-check.t-bad { border-top: 3px solid var(--red); }
+    .cc-check.t-bad .a { color: var(--red); }
+    .cc-check.t-unknown { border-top: 3px solid var(--muted); }
+    .cc-block { margin-top: 12px; }
+    .cc-block h4 { font-size: 12px; margin: 0 0 6px; color: #334155; letter-spacing: .3px; }
+    .cc-block ol, .cc-block ul { margin: 0; padding-left: 18px; font-size: 12px; line-height: 1.75; color: #1e293b; }
+    .cc-two { display: grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap: 14px; }
+    .cc-note { font-size: 11px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
+    .cc-fit { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 11px; color: #475569; }
+    .cc-fit b { color: #334155; }
+    .explain-box:empty { display: none; }
+    .explain-box { margin-top: 12px; border: 1px dashed #c7d2fe; background: #f5f7ff; border-radius: 8px; padding: 10px 12px; }
+    .ex-loading { font-size: 12px; color: var(--primary); }
+    .ex-head { font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .ex-plain { font-size: 12.5px; line-height: 1.85; color: #0f172a; background: #fff; border-radius: 6px; padding: 9px 11px; }
+    .ex-cols { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 12px; margin-top: 10px; }
+    .ex-cols h5, .ex-q h5 { font-size: 11.5px; margin: 0 0 4px; color: #334155; }
+    .ex-cols ul, .ex-q ul { margin: 0; padding-left: 16px; font-size: 11.5px; line-height: 1.7; color: #334155; }
+    .ex-act { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 8px; margin-top: 10px; }
+    .ex-act div { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 11.5px; line-height: 1.6; }
+    .ex-act b { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; font-weight: 700; }
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <span>A股基本面与公开信息估值雷达</span>
+    <span class="sub">多源直连 · 行业路由估值 · 防情绪溢价预警</span>
+  </div>
+  <div class="actions">
+    <span id="syncStatusText" style="font-size:12px;color:#94a3b8;">就绪</span>
+    <button class="dark-btn" onclick="openAddModal()">+ 添加股票 / 赛道</button>
+    <button class="dark-btn" onclick="openSettingsModal()">AI 模型设置</button>
+    <button class="primary" id="syncAllBtn" onclick="triggerSyncAll()">全池抓取更新</button>
+  </div>
+</header>
+
+<nav class="view-nav">
+  <button class="on" data-view="radar" onclick="switchView('radar')">个股雷达</button>
+  <button data-view="compare" onclick="switchView('compare')">行业比较</button>
+  <button data-view="portfolio" onclick="switchView('portfolio')">组合管理</button>
+  <button data-view="risk" onclick="switchView('risk')">风险监测</button>
+</nav>
+<div class="container">
+  <div id="viewRadar" class="view on">
+  <div class="kpis">
+    <div class="kpi"><div class="label">监控标的数量</div><div class="val" id="kpiActive">-</div><div class="hint" id="kpiFiltered">已过滤 - 只风险股</div></div>
+    <div class="kpi"><div class="label">低估 / 具安全边际</div><div class="val" style="color:var(--green)" id="kpiUndervalued">-</div><div class="hint">中性安全边际 ≥ 15%</div></div>
+    <div class="kpi"><div class="label">便宜但兑现慢</div><div class="val" style="color:var(--amber)" id="kpiLongDated">-</div><div class="hint" id="kpiDeepRead">今日全文精读 -/-</div></div>
+    <div class="kpi"><div class="label">情绪溢价预警</div><div class="val" style="color:var(--red)" id="kpiHype">-</div><div class="hint">高换手 / 历史高位急涨</div></div>
+    <div class="kpi"><div class="label">近24h新捕捉信息</div><div class="val" id="kpiEvents">-</div><div class="hint">公告 / 互动 / 调研 / 资讯</div></div>
+    <div class="kpi"><div class="label">AI 增量研判</div><div class="val" id="kpiAi" style="font-size:15px;margin-top:6px;">-</div><div class="hint" id="kpiLastSync">最近同步: -</div></div>
+  </div>
+
+  <div class="tabs" id="sectorTabs"></div>
+  <div class="rank-strip" id="rankStrip"></div>
+  <div class="source-strip" id="sourceStrip"></div>
+
+  <div class="workspace">
+    <div class="card">
+      <div class="card-header">
+        <div class="toolbar">
+          <input id="searchInput" placeholder="搜代码或名称..." oninput="renderTable()" style="width:150px;" />
+          <select id="statusFilter" onchange="renderTable()">
+            <option value="">全部估值状态</option>
+            <option value="undervalued">偏低估 (安全边际≥15%)</option>
+            <option value="long_dated">便宜但兑现慢 (时间成本侵蚀)</option>
+            <option value="fair">合理区间 (-15%~15%)</option>
+            <option value="overvalued">偏高/高估 (≤-15%)</option>
+            <option value="unavailable">待抓取/暂不可评</option>
+          </select>
+          <label style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:4px;">
+            <input type="checkbox" id="showFilteredChk" onchange="loadStocks()" /> 显示已过滤股
+          </label>
+        </div>
+        <button onclick="recomputeAll()">重算估值</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th onclick="sortBy('symbol')">代码/名称</th>
+              <th onclick="sortBy('current_price')">现价</th>
+              <th onclick="sortBy('neutral_price')">中性锚</th>
+              <th onclick="sortBy('rank_score')">值得买<br><span class="th-sub">综合评分</span></th>
+              <th onclick="sortBy('time_adjusted_margin_pct')">安全边际<br><span class="th-sub">名义 / 扣时间成本</span></th>
+              <th onclick="sortBy('cycle_stage')">周期</th>
+              <th onclick="sortBy('pe_ttm')">PE/分位</th>
+              <th onclick="sortBy('pb')">PB/分位</th>
+              <th onclick="sortBy('base_growth_pct')">增速</th>
+              <th>风险</th>
+            </tr>
+          </thead>
+          <tbody id="stockTbody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card" id="detailCard">
+      <div class="card-header">
+        <strong id="detailTitle">标的基本面与估值拆解</strong>
+        <div class="toolbar" id="detailActions"></div>
+      </div>
+      <div class="detail-body" id="detailBody">
+        <div class="empty-hint">点击左侧任意股票查看目标价区间、敏感性模拟、财报快照与最新公告/互动线索。<br><br>若首次运行尚未抓取数据，请先点击右上角「全池抓取更新」，或点击某只股票右侧的「刷新」。</div>
+      </div>
+    </div>
+  </div>
+  </div><!-- /viewRadar -->
+
+  <div id="viewCompare" class="view">
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="toolbar">
+          <select id="cmpSector" onchange="loadCompare()"></select>
+          <span class="th-sub" id="cmpNote"></span>
+        </div>
+        <button onclick="loadCompare()">刷新比较</button>
+      </div>
+      <div id="cmpSummary" style="padding:12px 16px;display:flex;gap:18px;flex-wrap:wrap;"></div>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>赛道内排名</th><th>代码/名称</th><th>综合分</th><th>象限</th>
+              <th>PE</th><th>相对中位</th><th>ROE</th><th>扣非同比</th>
+              <th>现金流/净利</th><th>时间后边际</th><th>值得买</th>
+            </tr>
+          </thead>
+          <tbody id="cmpTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div id="viewPortfolio" class="view">
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header">
+        <strong>添加 / 更新持仓</strong>
+        <button onclick="loadPortfolio()">刷新组合</button>
+      </div>
+      <div style="padding:12px 16px;">
+        <div class="pf-form">
+          <input id="pfSymbol" placeholder="代码 如 601138" />
+          <input id="pfShares" type="number" placeholder="股数" />
+          <input id="pfCost" type="number" step="0.01" placeholder="成本价" />
+          <input id="pfNote" placeholder="备注(可选)" style="width:140px;" />
+          <button class="primary" onclick="addPosition()">保存持仓</button>
+          <input id="pfCash" type="number" step="1000" placeholder="现金" style="width:100px;" />
+          <button onclick="saveCash()">保存现金</button>
+        </div>
+        <div class="th-sub" style="margin-top:8px;">成本价填买入均价；组合曲线按当前权重重放近一年，仅作风险结构参考，不代表真实历史收益。</div>
+      </div>
+    </div>
+    <div class="kpis" id="pfKpis"></div>
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header"><strong>持仓明细</strong></div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>代码/名称</th><th>行业</th><th>股数</th><th>成本</th><th>现价</th><th>市值</th><th>盈亏</th><th>盈亏%</th><th>权重</th><th>操作</th></tr></thead>
+          <tbody id="pfTbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="workspace">
+      <div class="card">
+        <div class="card-header"><strong>风险收益指标</strong></div>
+        <div class="detail-body" id="pfPerf"></div>
+      </div>
+      <div class="card">
+        <div class="card-header"><strong>集中度与提示</strong></div>
+        <div class="detail-body" id="pfConc"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="viewRisk" class="view">
+    <div class="kpis" id="riskKpis"></div>
+    <div class="card">
+      <div class="card-header">
+        <strong>风险体检排行（含低估值陷阱识别）</strong>
+        <button onclick="loadRisk()">重新体检</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>风险分</th><th>等级</th><th>代码/名称</th><th>财务</th><th>估值</th><th>市场</th><th>主要风险点</th><th>年化波动</th><th>最大回撤</th></tr></thead>
+          <tbody id="riskTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+</div><!-- /container -->
+
+<!-- 添加股票 / 赛道弹窗 -->
+<div class="modal-backdrop" id="addModal">
+  <div class="modal">
+    <h3>添加监控股票或新建行业赛道</h3>
+    <div class="form-row">
+      <label>模式选择</label>
+      <select id="addMode" onchange="toggleAddMode()">
+        <option value="stock">向已有赛道批量添加股票代码</option>
+        <option value="sector">新建自定义行业赛道</option>
+      </select>
+    </div>
+    <div id="addStockPane">
+      <div class="form-row">
+        <label>目标赛道</label>
+        <select id="targetSectorSelect"></select>
+      </div>
+      <div class="form-row">
+        <label>股票代码（支持多个，逗号/空格/换行分隔，如 600519, 000858）</label>
+        <textarea id="symbolsInput" rows="3" placeholder="例如：600406, 002371"></textarea>
+      </div>
+      <div class="form-row">
+        <label><input type="checkbox" id="syncNowChk" checked style="width:auto;" /> 添加后立即抓取前 5 只（其余随盘后批处理）</label>
+      </div>
+    </div>
+    <div id="addSectorPane" style="display:none;">
+      <div class="form-row"><label>赛道英文 ID（如 robotics）</label><input id="newSecId" placeholder="robotics" /></div>
+      <div class="form-row"><label>赛道名称</label><input id="newSecName" placeholder="工业机器人与自动化" /></div>
+      <div class="form-row">
+        <label>估值模板</label>
+        <select id="newSecTemplate">
+          <option value="manufacturing_pe_dcf">稳健制造/消费 (PE分位 + 同业 + DCF)</option>
+          <option value="growth_peg_ps">高成长科技/医药 (PEG + PE分位 + 同业/PS降级)</option>
+          <option value="cyclical_pb_roe">周期/高股息能源金融 (PB-ROE + PB分位)</option>
+        </select>
+      </div>
+      <div class="form-row"><label>新闻匹配关键词（逗号分隔）</label><input id="newSecKeywords" placeholder="机器人, 减速器, 工业自动化" /></div>
+    </div>
+    <div class="modal-foot">
+      <button onclick="closeModal('addModal')">取消</button>
+      <button class="primary" onclick="submitAddModal()">确认保存</button>
+    </div>
+  </div>
+</div>
+
+<!-- AI 设置弹窗 -->
+<div class="modal-backdrop" id="settingsModal">
+  <div class="modal">
+    <h3>AI 增量研判模型配置（OpenAI 兼容接口）</h3>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">
+      仅在捕获到新公告、互动易、机构调研或匹配资讯时增量调用；不填 Key 也可纯靠定量与规则完整运行。
+    </div>
+    <div class="form-row">
+      <button type="button" onclick="applyVolcPreset()">一键填入火山引擎方舟预设 (DeepSeek V4-1 Flash)</button>
+    </div>
+    <div class="form-row"><label>API Base URL</label><input id="llmBaseUrl" /></div>
+    <div class="form-row"><label>Model ID / 推理接入点 ID</label><input id="llmModel" /></div>
+    <div class="form-row"><label>API Key（留空表示保留当前已存密钥）</label><input id="llmApiKey" type="password" placeholder="已配置时显示掩码，不修改可留空" /></div>
+    <div id="llmTestResult" style="font-size:12px;margin-top:6px;"></div>
+    <div class="modal-foot">
+      <button onclick="testLlm()">测试连通性</button>
+      <button onclick="closeModal('settingsModal')">关闭</button>
+      <button class="primary" onclick="saveLlm()">保存配置</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  let state = {
+    sectors: [],
+    stocks: [],
+    selectedSector: "",
+    selectedSymbol: null,
+    sortField: "rank_score",
+    sortAsc: false,
+    pollTimer: null,
+  };
+
+  async function api(url, opts = {}) {
+    const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
+    if (!res.ok) {
+      const txt = await res.text();
+      throw new Error(txt || res.statusText);
+    }
+    return res.json();
+  }
+
+  function fmt(v, digits = 2, suffix = "") {
+    if (v === null || v === undefined || Number.isNaN(v)) return "-";
+    return Number(v).toFixed(digits) + suffix;
+  }
+
+  async function loadOverview() {
+    const data = await api("/api/overview");
+    state.sectors = data.sectors;
+    const k = data.kpis;
+    document.getElementById("kpiActive").textContent = k.active_count;
+    document.getElementById("kpiFiltered").textContent = `已过滤 ${k.filtered_count} 只风险股`;
+    document.getElementById("kpiUndervalued").textContent = k.undervalued_count;
+    document.getElementById("kpiHype").textContent = k.hype_warning_count;
+    document.getElementById("kpiLongDated").textContent = k.long_dated_count ?? "-";
+    document.getElementById("kpiDeepRead").textContent = `今日全文精读 ${k.deep_read_today ?? 0}/${k.deep_read_budget ?? 0}`;
+    renderSourceStrip(data.sources || [], k);
+    document.getElementById("kpiEvents").textContent = k.recent_events_count;
+    document.getElementById("kpiAi").textContent = k.ai_enabled ? `已启用 (${k.ai_model})` : "规则兜底模式 (未填Key)";
+    document.getElementById("kpiLastSync").textContent = data.last_run
+      ? `最近同步: ${data.last_run.finished_at || data.last_run.started_at} (${data.last_run.status})`
+      : "尚未执行全池抓取";
+
+    const btn = document.getElementById("syncAllBtn");
+    const stText = document.getElementById("syncStatusText");
+    if (k.sync_running) {
+      btn.disabled = true;
+      stText.textContent = "后台抓取与估值计算中...";
+      startSyncPolling();
+    } else {
+      btn.disabled = false;
+      stText.textContent = "就绪";
+    }
+    renderTabs();
+    renderRankStrip();
+  }
+
+  async function renderRankStrip() {
+    const box = document.getElementById("rankStrip");
+    if (!box) return;
+    try {
+      const d = await api("/api/rank/top?limit=6&include_watch=true");
+      const items = (d.items || []).filter(i => i.rank_score !== null && i.rank_score !== undefined);
+      if (!items.length) { box.innerHTML = ""; return; }
+      const cls = { strong_buy: "var(--green)", buy: "var(--green)", watch: "var(--amber)", avoid: "var(--red)" };
+      box.innerHTML = `<span class="lead">综合评分 TOP${items.length}</span>` + items.map(i => `
+        <div class="rank-chip" onclick="selectStock('${i.symbol}')" title="${[...(i.rank_reasons || []), ...(i.rank_penalties || [])].join('；')}">
+          <div class="rc-top">
+            <span class="rc-name">${i.name}</span>
+            <span class="rc-score" style="color:${cls[i.rank_grade] || 'var(--muted)'}">${fmt(i.rank_score, 1)}</span>
+          </div>
+          <div class="rc-meta">${i.rank_grade_cn} · 时间后边际 ${fmt(i.time_adjusted_margin_pct, 1)}%</div>
+          <div class="rc-meta">${i.cycle_label || '周期中性'} · ${i.time_label || '-'}</div>
+        </div>`).join("");
+    } catch (e) {
+      box.innerHTML = "";
+    }
+  }
+
+  const SRC_KIND_CN = { telegraph: "电报", news: "资讯", notice: "公告", research: "研报" };
+  function renderSourceStrip(sources, k) {
+    const wrap = document.getElementById("sourceStrip");
+    if (!sources.length) {
+      wrap.innerHTML = `<span class="src"><span class="dot"></span>尚未采集过数据源，点「全池抓取更新」开始积累</span>`;
+      return;
+    }
+    const items = sources.map(s => {
+      const cls = s.status === "ok" ? "ok" : (s.status === "sparse" ? "sparse" : (s.status === "error" ? "error" : ""));
+      const title = `${s.name}｜近${s.window_hours}h｜抓取${s.last_count ?? 0}条 命中${s.last_matched ?? 0}条｜成功${s.success_rate_pct ?? 0}%｜空转${s.empty_rate_pct ?? 0}%${s.last_error ? "｜错误:" + s.last_error : ""}`;
+      return `<span class="src" title="${title}"><span class="dot ${cls}"></span>${SRC_KIND_CN[s.kind] || ""}·${s.name}${s.status === "sparse" ? " (空转)" : ""}</span>`;
+    }).join("");
+    const note = k.telegraph_operable === false && k.telegraph_note
+      ? `<span class="src" style="border-color:var(--amber);color:var(--amber);">⚠ ${k.telegraph_note}</span>` : "";
+    wrap.innerHTML = items + note;
+  }
+
+  function renderTabs() {
+    const wrap = document.getElementById("sectorTabs");
+    const total = state.sectors.reduce((a, b) => a + (b.active_count || 0), 0);
+    let html = `<div class="tab ${state.selectedSector === "" ? "active" : ""}" onclick="selectSector('')">全部赛道 (${total})</div>`;
+    for (const s of state.sectors) {
+      html += `<div class="tab ${state.selectedSector === s.id ? "active" : ""}" onclick="selectSector('${s.id}')" title="${s.description || ''}">${s.name} (${s.active_count})</div>`;
+    }
+    wrap.innerHTML = html;
+
+    const sel = document.getElementById("targetSectorSelect");
+    sel.innerHTML = state.sectors.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+  }
+
+  async function selectSector(secId) {
+    state.selectedSector = secId;
+    renderTabs();
+    await loadStocks();
+  }
+
+  async function loadStocks() {
+    const inc = document.getElementById("showFilteredChk").checked;
+    const qs = new URLSearchParams();
+    if (state.selectedSector) qs.set("sector_id", state.selectedSector);
+    if (inc) qs.set("include_filtered", "true");
+    state.stocks = await api("/api/stocks?" + qs.toString());
+    renderTable();
+  }
+
+  function sortBy(field) {
+    if (state.sortField === field) state.sortAsc = !state.sortAsc;
+    else { state.sortField = field; state.sortAsc = false; }
+    renderTable();
+  }
+
+  function renderTable() {
+    const kw = document.getElementById("searchInput").value.trim().toLowerCase();
+    const stFilter = document.getElementById("statusFilter").value;
+    let rows = state.stocks.filter(r => {
+      if (kw && !r.symbol.includes(kw) && !(r.name || "").toLowerCase().includes(kw)) return false;
+      if (stFilter && (r.valuation_status || "unavailable") !== stFilter) return false;
+      return true;
+    });
+
+    const f = state.sortField;
+    rows.sort((a, b) => {
+      const va = a[f] ?? -999999;
+      const vb = b[f] ?? -999999;
+      if (va < vb) return state.sortAsc ? -1 : 1;
+      if (va > vb) return state.sortAsc ? 1 : -1;
+      return 0;
+    });
+
+    const tbody = document.getElementById("stockTbody");
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="10" class="empty-hint">暂无匹配标的</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = rows.map(r => {
+      const m = r.margin_of_safety_pct;
+      let marginBadge = `<span class="badge b-gray">待评估</span>`;
+      if (r.status !== "active") {
+        marginBadge = `<span class="badge b-red" title="${r.filter_reason || ''}">已过滤</span>`;
+      } else if (m !== null && m !== undefined) {
+        if (m >= 15) marginBadge = `<span class="badge b-green">${m > 0 ? '+' : ''}${fmt(m,1,'%')}</span>`;
+        else if (m <= -15) marginBadge = `<span class="badge b-red">${fmt(m,1,'%')}</span>`;
+        else marginBadge = `<span class="badge b-amber">${m > 0 ? '+' : ''}${fmt(m,1,'%')}</span>`;
+      }
+
+      const GRADE_CLS = { strong_buy:"b-green", buy:"b-green", watch:"b-amber", avoid:"b-gray", unavailable:"b-gray" };
+      const rankCell = (r.rank_score === null || r.rank_score === undefined)
+        ? `<span class="badge b-gray">不可评</span>`
+        : `<span class="rank-score">${fmt(r.rank_score,1)}</span><div class="ta-line"><span class="badge ${GRADE_CLS[r.rank_grade] || 'b-gray'}" title="${[...(r.rank_reasons||[]), ...(r.rank_penalties||[])].join('；')}">${r.rank_grade_cn || ''}</span></div>`;
+
+      const STAGE_CN = { expansion:"景气上行", expansion_discount:"高景气·估值压缩", late_cycle:"高位钝化", downturn_repricing:"景气拐点降估值", trough_repair:"底部修复", neutral:"周期中性" };
+      const STAGE_CLS = { expansion:"b-green", expansion_discount:"b-amber", late_cycle:"b-amber", downturn_repricing:"b-red", trough_repair:"b-blue", neutral:"b-gray" };
+      const ta = r.time_adjusted_margin_pct;
+      const years = r.years_to_target;
+      const taBadge = (ta === null || ta === undefined)
+        ? `<span class="badge b-gray">待评估</span>`
+        : `<span class="badge ${ta >= 15 && (years ?? 99) <= 3 ? 'b-green' : (ta >= 8 ? 'b-amber' : 'b-red')}" title="${r.time_label || ''}">${ta > 0 ? '+' : ''}${fmt(ta,1,'%')}</span><span class="ta-meta">${fmt(years,1)} 年 · ${(r.time_label || '').split(/[（，]/)[0]}</span>`;
+      const cycleBadge = r.cycle_stage
+        ? `<span class="badge ${STAGE_CLS[r.cycle_stage] || 'b-gray'}" title="${(r.cycle?.reasons || []).join('；')}">${STAGE_CN[r.cycle_stage] || r.cycle_stage}</span>${r.peak_low_pe ? '<br><span style="color:var(--red);font-size:10px;">峰值盈利已折价</span>' : ''}`
+        : `<span class="badge b-gray">未分类</span>`;
+
+      const hypeTag = r.hype_warning
+        ? `<span class="badge b-red" title="${(r.hype_reasons || []).join('；')}">情绪溢价</span>`
+        : (r.confidence_level ? `<span class="badge b-blue" title="数据置信度">置信 ${({high:'高',medium:'中',low:'低'})[r.confidence_level] || r.confidence_level}</span>` : "");
+
+      return `
+        <tr class="${state.selectedSymbol === r.symbol ? 'selected' : ''}" onclick="selectStock('${r.symbol}')">
+          <td title="${r.sector_name || ''}"><strong>${r.name || r.symbol}</strong><br><span style="color:var(--muted);font-size:11px;">${r.symbol}</span></td>
+          <td>${fmt(r.current_price)}</td>
+          <td><strong>${fmt(r.neutral_price)}</strong><br><span style="color:var(--muted);font-size:10px;">${fmt(r.conservative_price)}~${fmt(r.optimistic_price)}</span></td>
+          <td>${rankCell}</td>
+          <td>${marginBadge}<div class="ta-line">${taBadge}</div></td>
+          <td>${cycleBadge}</td>
+          <td>${fmt(r.pe_ttm,1)}<br><span style="color:var(--muted);font-size:10px;">分位 ${fmt(r.pe_percentile_5y,0,'%')}</span></td>
+          <td>${fmt(r.pb,2)}<br><span style="color:var(--muted);font-size:10px;">分位 ${fmt(r.pb_percentile_5y,0,'%')}</span></td>
+          <td>${fmt(r.base_growth_pct,1,'%')}${r.ai_growth_adj_pct ? `<br><span style="color:var(--primary);font-size:10px;">AI ${r.ai_growth_adj_pct>0?'+':''}${fmt(r.ai_growth_adj_pct,1,'%')}</span>` : ''}</td>
+          <td>${hypeTag}</td>
+        </tr>`;
+    }).join("");
+  }
+
+  async function selectStock(symbol) {
+    state.selectedSymbol = symbol;
+    renderTable();
+    const data = await api(`/api/stocks/${symbol}`);
+    renderDetail(data);
+  }
+
+  function buildPriceChart(bars) {
+    if (!bars || bars.length < 2) return `<div class="empty-hint" style="padding:12px;">暂无历史日线图</div>`;
+    const w = 520, h = 110, pad = 10;
+    const closes = bars.map(b => b.close).filter(Boolean);
+    const min = Math.min(...closes), max = Math.max(...closes);
+    const span = max - min || 1;
+    const pts = bars.map((b, i) => {
+      const x = pad + (i / (bars.length - 1)) * (w - pad * 2);
+      const y = h - pad - ((b.close - min) / span) * (h - pad * 2);
+      return `${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(" ");
+    const first = bars[0].trade_date, last = bars[bars.length - 1].trade_date;
+    return `
+      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:110px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;">
+        <polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="${pts}" />
+        <text x="10" y="16" font-size="10" fill="#64748b">高 ${max.toFixed(2)}</text>
+        <text x="10" y="${h-6}" font-size="10" fill="#64748b">低 ${min.toFixed(2)} (${first} ~ ${last})</text>
+      </svg>`;
+  }
+
+  const CC_TONE_CLS = { good: "t-good", warn: "t-warn", bad: "t-bad", unknown: "t-unknown" };
+  const CC_LEVEL_CLS = { buy: "v-buy", wait: "v-wait", watch: "v-watch", avoid: "v-avoid" };
+  const CC_CARD_CLS = { buy: "lv-buy", wait: "lv-wait", watch: "lv-watch", avoid: "lv-avoid" };
+
+  function renderConclusionHtml(c, symbol) {
+    if (!c) return "";
+    const checks = (c.checks || []).map(ch => `
+      <div class="cc-check ${CC_TONE_CLS[ch.tone] || "t-unknown"}">
+        <div class="q">${ch.question}</div>
+        <div class="a">${ch.answer}</div>
+        <div class="d">${ch.detail}</div>
+      </div>`).join("");
+    const a = c.action || {};
+    const watch = (c.watch || []).map(w => `
+      <li><b>${w.metric}</b> 现在 <span class="mono">${w.now}</span><br><span class="cc-note">${w.rule}。${w.why || ""}</span></li>`).join("");
+    const change = (c.change_mind || []).map(t => `<li>${t}</li>`).join("");
+    const fitYes = (c.suitable_for || []).map(t => `<span>✓ ${t}</span>`).join(" ");
+    const fitNo = (c.not_suitable_for || []).map(t => `<span>✗ ${t}</span>`).join(" ");
+
+    return `
+      <div class="cc-card ${CC_CARD_CLS[c.level] || ""}">
+        <div class="cc-head">
+          <div class="cc-verdict ${CC_LEVEL_CLS[c.level] || "v-watch"}">${c.level_cn || "观察"}</div>
+          <div class="cc-headline">${c.headline || ""}</div>
+          <button class="cc-ai" onclick="aiExplain('${symbol}', false, this)">AI 一键解读</button>
+        </div>
+        <div class="cc-checks">${checks}</div>
+        <div class="cc-two">
+          <div class="cc-block">
+            <h4>具体怎么做</h4>
+            <ol>
+              <li>${a.first || "-"}</li>
+              <li>${a.add || "-"}</li>
+              <li>${a.cut || "-"}</li>
+            </ol>
+            <div class="cc-note">仓位纪律：${a.size || "-"}<br>价格参考：${a.entry_window || "-"}</div>
+          </div>
+          <div class="cc-block">
+            <h4>盯住这几个数就够了</h4>
+            <ul style="list-style:none;padding-left:0">${watch}</ul>
+          </div>
+        </div>
+        <div class="cc-block">
+          <h4>什么情况说明我判断错了（等于止损条件）</h4>
+          <ul>${change}</ul>
+        </div>
+        <div class="cc-fit">
+          <div><b>适合谁：</b>${fitYes || "-"}</div>
+          <div><b>不适合谁：</b>${fitNo || "-"}</div>
+        </div>
+        <div class="explain-box" id="explainBox"></div>
+      </div>`;
+  }
+
+  function renderExplainHtml(d) {
+    if (!d) return "";
+    const badge = d.source === "llm"
+      ? `<span class="badge b-green">AI 生成</span> 模型 ${d.model || ""}${d.cached ? " · 缓存命中" : ""}`
+      : `<span class="badge b-amber">规则文案</span> ${d.notice || d.error || ""}`;
+    const confMap = { high: "高", medium: "中", low: "低" };
+    const list = (arr, cls) => (arr && arr.length)
+      ? `<ul>${arr.map(t => `<li>${t}</li>`).join("")}</ul>`
+      : `<div class="cc-note">暂无</div>`;
+    const act = d.how_to_act || {};
+    return `
+      <div class="ex-head">${badge}<span>信心：${confMap[d.confidence] || d.confidence || "-"}</span></div>
+      ${d.headline ? `<div class="ex-head" style="font-size:13px;color:#0f172a">${d.headline}</div>` : ""}
+      <div class="ex-plain">${d.plain || ""}</div>
+      <div class="ex-cols">
+        <div><h5>为什么现在值得看</h5>${list(d.why_now)}</div>
+        <div><h5>最可能亏钱的地方</h5>${list(d.what_can_go_wrong)}</div>
+      </div>
+      <div class="ex-act">
+        <div><b>第一步</b>${act.first || "-"}</div>
+        <div><b>什么时候加</b>${act.add || "-"}</div>
+        <div><b>什么时候走</b>${act.cut || "-"}</div>
+      </div>
+      <div class="ex-q" style="margin-top:10px"><h5>动手前先问自己</h5>${list(d.questions)}</div>`;
+  }
+
+  async function aiExplain(symbol, force, btn) {
+    const box = document.getElementById("explainBox");
+    if (!box) return;
+    const old = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "解读中…"; }
+    box.innerHTML = `<div class="ex-loading">AI 正在读这只股票的估值、周期、时间成本、六法分歧和风险项，约 5-20 秒…</div>`;
+    try {
+      const res = await fetch(`/api/explain/${symbol}${force ? "?force=true" : ""}`, { method: "POST" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const d = await res.json();
+      box.innerHTML = renderExplainHtml(d);
+      if (btn) btn.textContent = "重新解读";
+    } catch (e) {
+      box.innerHTML = `<div class="ex-loading">解读失败：${e.message}，可稍后重试（结论卡片不受影响）</div>`;
+      if (btn) btn.textContent = old || "AI 一键解读";
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderRankHtml(rank) {
+    if (!rank || rank.score === null || rank.score === undefined) return "";
+    const gradeCls = { strong_buy: "b-green", buy: "b-green", watch: "b-amber", avoid: "b-gray" }[rank.grade] || "b-gray";
+    const comps = Object.entries(rank.components || {}).map(([k, val]) => {
+      const v = Number(val) || 0;
+      const width = Math.min(100, Math.abs(v) / 60 * 100);
+      const color = v >= 0 ? "#34d399" : "#f87171";
+      return `<div style="display:flex;align-items:center;gap:8px;font-size:12px;margin:3px 0;">
+        <span style="width:76px;color:var(--muted);">${k}</span>
+        <span class="rank-bar" style="flex:1;"><i style="width:${width}%;background:${color};"></i></span>
+        <span style="width:46px;text-align:right;font-weight:600;color:${color};">${Math.abs(v) < 0.05 ? "0.0" : (v > 0 ? "+" : "") + v.toFixed(1)}</span>
+      </div>`;
+    }).join("");
+    const reasons = (rank.reasons || []).map(x => `<li>${x}</li>`).join("");
+    const penalties = (rank.penalties || []).map(x => `<li>${x}</li>`).join("");
+    return `
+      <div class="section-title">综合评分：为什么它排在这里</div>
+      <div class="range-box">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:28px;font-weight:800;">${fmt(rank.score,1)}</span>
+          <span style="color:var(--muted);font-size:12px;">/ 100</span>
+          <span class="badge ${gradeCls}">${rank.grade_cn || ""}</span>
+        </div>
+        <div style="margin-top:10px;">${comps}</div>
+        ${reasons ? `<div style="margin-top:8px;font-size:12px;"><strong style="color:var(--green);">加分项</strong><ul style="margin:4px 0 0 16px;color:#334155;">${reasons}</ul></div>` : ""}
+        ${penalties ? `<div style="margin-top:6px;font-size:12px;"><strong style="color:var(--red);">扣分项</strong><ul style="margin:4px 0 0 16px;color:#334155;">${penalties}</ul></div>` : ""}
+      </div>`;
+  }
+
+  function renderValuationRangeHtml(v) {
+    if (!v || !v.neutral_price || !v.current_price) {
+      return `<div class="range-box">${v?.summary_text || '尚未抓取行情与财报数据，请先点击右上角「刷新此股」。'}</div>`;
+    }
+    const minP = Math.min(v.conservative_price, v.current_price) * 0.92;
+    const maxP = Math.max(v.optimistic_price, v.current_price) * 1.08;
+    const pct = p => Math.max(2, Math.min(98, ((p - minP) / (maxP - minP || 1)) * 100));
+    const subRows = (v.breakdown?.sub_models || []).map(m => `
+      <tr>
+        <td>${m.name}</td>
+        <td>${(m.weight * 100).toFixed(0)}%</td>
+        <td>${fmt(m.conservative)} / <strong>${fmt(m.neutral)}</strong> / ${fmt(m.optimistic)}</td>
+        <td style="white-space:normal;color:var(--muted);">${m.detail}</td>
+      </tr>`).join("");
+
+    return `
+      <div class="range-box" id="valResultBox">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;row-gap:4px;">
+          <div>
+            <strong>现价 ${fmt(v.current_price)} 元</strong> vs 中性估值 <strong>${fmt(v.neutral_price)} 元</strong>
+          </div>
+          <span class="badge ${v.margin_of_safety_pct >= 15 ? 'b-green' : (v.margin_of_safety_pct <= -15 ? 'b-red' : 'b-amber')}">
+            安全边际 ${v.margin_of_safety_pct > 0 ? '+' : ''}${fmt(v.margin_of_safety_pct, 1, '%')}
+          </span>
+        </div>
+        <div class="range-bar">
+          <div class="pin" style="left:${pct(v.conservative_price)}%;background:#059669;"><div class="pin-label" style="color:#059669;">保守 ${fmt(v.conservative_price)}</div></div>
+          <div class="pin" style="left:${pct(v.neutral_price)}%;background:#1d4ed8;"><div class="pin-label" style="color:#1d4ed8;">中性 ${fmt(v.neutral_price)}</div></div>
+          <div class="pin" style="left:${pct(v.optimistic_price)}%;background:#d97706;"><div class="pin-label" style="color:#d97706;">乐观 ${fmt(v.optimistic_price)}</div></div>
+          <div class="pin" style="left:${pct(v.current_price)}%;background:#0f172a;height:24px;top:-7px;"><div class="pin-label" style="top:22px;color:#0f172a;">现价 ${fmt(v.current_price)}</div></div>
+        </div>
+        <div style="margin-top:20px;font-size:12px;color:#334155;">${v.summary_text}</div>
+        ${v.hype_warning ? `<div style="margin-top:8px;padding:7px 10px;background:var(--red-soft);color:var(--red);border-radius:6px;font-size:12px;">⚠ 情绪溢价警示：${(v.hype_reasons || []).join('；')}</div>` : ''}
+      </div>
+      ${renderTimePlanHtml(v)}
+      ${renderCycleHtml(v)}
+      ${subRows ? `
+      <div class="section-title">估值模型拆解（模板: ${v.template_used}）</div>
+      <table><thead><tr><th>子模型</th><th>权重</th><th>保守 / 中性 / 乐观</th><th>依据说明</th></tr></thead><tbody>${subRows}</tbody></table>` : ''}`;
+  }
+
+
+  const STAGE_CN_MAP = { expansion:"景气上行", expansion_discount:"高景气但估值压缩", late_cycle:"高位钝化/增速换挡", downturn_repricing:"景气拐点降估值", trough_repair:"底部修复初期", neutral:"周期中性" };
+
+  const TIME_VERDICT_CN = {
+    margin_survives_time: "安全边际能覆盖时间成本，可给足仓位",
+    time_cost_eats_margin: "时间成本吞噬安全边际，重仓性价比不高",
+  };
+
+  function renderTimePlanHtml(v) {
+    const plan = v?.breakdown?.time_plan;
+    if (!plan || !plan.horizons) return "";
+    const rows = plan.horizons.map(h => {
+      const reach = h.reachable ? '<span class="badge b-green">区间内可达</span>' : '<span class="badge b-gray">区间内难达</span>';
+      return `<tr>
+        <td>${h.label}</td>
+        <td>${fmt(h.low)} ~ ${fmt(h.high)}</td>
+        <td><strong>${fmt(h.mid)}</strong></td>
+        <td>${fmt(h.expected_return_pct,1,'%')}</td>
+        <td>${reach}</td>
+      </tr>`;
+    }).join("");
+    const quality = v.margin_quality === "high" ? "b-green" : (v.margin_quality === "medium" ? "b-amber" : "b-red");
+    const qualityCn = { high: "安全边际质量：高", medium: "安全边际质量：中", low: "安全边际质量：低（周期/时间侵蚀）" }[v.margin_quality] || "";
+    return `
+      <div class="section-title">时间维度估值：几天 / 一周 / 一个月 / 一季度 / 一年 / 三年分别值多少</div>
+      <div class="range-box" style="display:flex;gap:16px;flex-wrap:wrap;align-items:center;font-size:12px;">
+        <span>可实现年化 <strong>${fmt(plan.expected_cagr_pct,1,'%')}</strong></span>
+        <span>到达中性锚约需 <strong>${fmt(plan.years_to_target,2)} 年</strong></span>
+        <span>时间成本吞噬 <strong style="color:var(--red)">${fmt(plan.time_cost_pct,1,'%')}</strong></span>
+        <span>折现后中性锚 <strong>${fmt(plan.discounted_anchor)}</strong></span>
+        <span class="badge ${plan.time_adjusted_margin_pct >= 15 ? 'b-green' : (plan.time_adjusted_margin_pct >= 8 ? 'b-amber' : 'b-red')}">扣时间成本后安全边际 ${fmt(plan.time_adjusted_margin_pct,1,'%')}</span>
+        <span class="badge ${quality}">${qualityCn}</span>
+      </div>
+      <div class="mini-wrap"><table class="mini-table"><thead><tr><th>持有窗口</th><th>现实区间</th><th>中枢</th><th>预期收益</th><th>回归判断</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <div style="font-size:12px;color:var(--muted);margin-top:4px;">${TIME_VERDICT_CN[plan.time_verdict] || plan.time_verdict || ""}</div>`;
+  }
+
+  function renderCycleHtml(v) {
+    const c = v?.cycle;
+    if (!c || !c.stage) return "";
+    const reasons = (c.reasons || []).map(x => `<li>${x}</li>`).join("");
+    return `
+      <div class="section-title">行业周期识别（避免把历史低 PE 当成无风险折价）</div>
+      <div class="range-box" style="font-size:12px;line-height:1.8;">
+        <div><strong>${c.label || STAGE_CN_MAP[c.stage] || c.stage}</strong> · 成员 ${c.members} 只</div>
+        <div>行业 PE 中枢：5年 ${fmt(c.pe_median_5y,1)} → 近2年 ${fmt(c.pe_median_2y,1)} → 最新 ${fmt(c.pe_median_latest,1)}
+          （变动 <strong style="color:${(c.derating_pct ?? 0) < -15 ? 'var(--red)' : 'var(--green)'}">${fmt(c.derating_pct,1,'%')}</strong>）</div>
+        <div>盈利同比中位数 ${fmt(c.earnings_yoy_median,1,'%')} · 增速变化 ${fmt(c.earnings_accel,1)} · 60日均价趋势 ${fmt(c.price_trend_60d_pct,1,'%')}</div>
+        <div>周期折价系数 <strong>${fmt(c.multiple_discount,2)}</strong> · 增速扣减 <strong>${fmt(c.growth_haircut_pct,1,'%')}</strong></div>
+        ${reasons ? `<ul style="margin:6px 0 0 18px;color:#475569;">${reasons}</ul>` : ''}
+      </div>`;
+  }
+
+
+  function renderDeepReadHtml(data) {
+    const gate = data.deep_read_gate || {};
+    const dr = data.deep_report;
+    const tierCn = { light: "轻量精读 6k字/18页", standard: "标准精读 14k字/45页", full: "全文精读 30k字/120页" }[gate.tier] || "不精读";
+    const gateBadge = gate.allowed
+      ? `<span class="badge b-green">允许精读 · ${tierCn}</span>`
+      : `<span class="badge b-gray">跳过精读</span>`;
+    const verdictMap = {
+      undervalued_opportunity: ['低估机会', 'b-green'],
+      value_trap: ['价值陷阱', 'b-red'],
+      neutral_wait: ['中性等待', 'b-amber'],
+    };
+    let drHtml = `<div class="empty-hint">尚未对该标的做过公告全文精读。安全边际达门槛后，系统会按档位自动读取原文关键段落。</div>`;
+    if (dr) {
+      const [vCn, vCls] = verdictMap[dr.verdict] || ['未判定', 'b-gray'];
+      const credCn = { high: "边际可信度高", medium: "边际可信度中", low: "边际可信度低" }[dr.margin_credibility] || "";
+      const cat = (dr.catalysts || []).map(x => `<li>${x}</li>`).join("");
+      const rk = (dr.risks || []).map(x => `<li>${x}</li>`).join("");
+      drHtml = `
+        <div class="range-box" style="font-size:12px;line-height:1.8;">
+          <div>
+            <span class="badge ${vCls}">${vCn}</span>
+            ${dr.margin_credibility ? `<span class="badge ${dr.margin_credibility === 'high' ? 'b-green' : (dr.margin_credibility === 'low' ? 'b-red' : 'b-amber')}">${credCn}</span>` : ''}
+            ${dr.time_to_thesis_months ? `<span class="badge b-blue">逻辑兑现约 ${fmt(dr.time_to_thesis_months,0)} 个月</span>` : ''}
+            ${dr.gate_tier ? `<span class="badge b-gray">档位 ${dr.gate_tier}</span>` : ''}
+          </div>
+          <div style="margin-top:6px;">${dr.core_thesis || ''}</div>
+          ${dr.time_risk ? `<div style="margin-top:6px;color:var(--red);">⏳ 时间风险：${dr.time_risk}</div>` : ''}
+          ${cat ? `<div style="margin-top:6px;"><strong>原文支撑</strong><ul style="margin:4px 0 0 18px;">${cat}</ul></div>` : ''}
+          ${rk ? `<div style="margin-top:6px;"><strong>原文风险</strong><ul style="margin:4px 0 0 18px;">${rk}</ul></div>` : ''}
+          <div style="margin-top:6px;color:var(--muted);">
+            依据：${dr.doc_date || ''} 公告
+            ${dr.doc_url ? `<a href="${dr.doc_url}" target="_blank" rel="noopener">《${(dr.doc_title || '').slice(0, 42)}…》</a>` : ''}
+            · 抽取 ${dr.excerpt_chars || 0} 字 · ${dr.model_used || ''} · ${dr.updated_at || ''}
+          </div>
+        </div>`;
+    }
+    return `
+      <div class="section-title">公告/年报全文精读闸门（高边际才读全文，且受兑现周期约束）</div>
+      <div class="range-box" style="font-size:12px;line-height:1.8;">
+        <div>${gateBadge} <span style="color:#475569;">${gate.reason || ''}</span></div>
+        <div style="margin-top:6px;display:flex;gap:8px;flex-wrap:wrap;">
+          <button onclick="deepRead('${data.stock.symbol}', false, this)">按闸门精读</button>
+          <button onclick="deepRead('${data.stock.symbol}', true, this)">强制全文精读</button>
+        </div>
+      </div>
+      ${drHtml}`;
+  }
+
+  async function deepRead(symbol, overrideGate, btn) {
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "解析中...";
+    try {
+      const res = await api(`/api/stocks/${symbol}/deep-read?force=true&override_gate=${overrideGate}`, { method: "POST" });
+      if (res.skipped) {
+        alert("闸门判定跳过：" + (res.message || ""));
+      } else {
+        await selectStock(symbol);
+        await loadOverview();
+      }
+    } catch (e) {
+      alert("精读失败: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  function renderDetail(data) {
+    const st = data.stock;
+    const v = data.valuation;
+    document.getElementById("detailTitle").textContent = `${st.name || st.symbol} (${st.symbol}) · ${st.sector_name}`;
+    document.getElementById("detailActions").innerHTML = `
+      <button onclick="syncOne('${st.symbol}', this)">刷新此股</button>
+      <button onclick="deepRead('${st.symbol}', false, this)">精读公告</button>
+      <button style="color:var(--red)" onclick="deleteStock('${st.symbol}')">移出</button>`;
+
+    const initGrowth = v ? (v.breakdown?.effective_growth_pct ?? v.base_growth_pct ?? 10) : 10;
+    const initWacc = v?.breakdown?.discount_rate_pct ?? 9.0;
+    const initPe = v?.pe_ttm ?? 20;
+
+    const finRows = (data.financials || []).slice(0, 6).map(f => `
+      <tr>
+        <td>${f.report_date}</td>
+        <td>${fmt(f.roe, 1, '%')}</td>
+        <td>${f.revenue ? fmt(f.revenue / 1e8, 2, '亿') : '-'}</td>
+        <td>${f.deducted_profit ? fmt(f.deducted_profit / 1e8, 2, '亿') : '-'}</td>
+        <td>${fmt(f.yoy_deducted_profit, 1, '%')}</td>
+        <td>${fmt(f.debt_ratio, 1, '%')}</td>
+      </tr>`).join("");
+
+    const eventHtml = (data.events || []).map(ev => {
+      const sentBadge = ev.ai_sentiment === 'positive'
+        ? `<span class="badge b-green">利好(${ev.ai_impact_level})</span>`
+        : (ev.ai_sentiment === 'negative' ? `<span class="badge b-red">风险(${ev.ai_impact_level})</span>` : `<span class="badge b-gray">中性</span>`);
+      const titleNode = ev.url
+        ? `<a class="event-title" href="${ev.url}" target="_blank" rel="noopener">${ev.title}</a>`
+        : `<span class="event-title">${ev.title}</span>`;
+      return `
+        <div class="event-item">
+          <div class="event-head">${titleNode}${sentBadge}</div>
+          <div class="event-meta">${ev.published_at} · ${ev.source} · ${ev.event_type}</div>
+          ${ev.ai_summary ? `<div class="event-ai">${ev.ai_summary} ${ev.ai_growth_delta_pct ? `（增速修正 ${ev.ai_growth_delta_pct>0?'+':''}${ev.ai_growth_delta_pct}%）` : ''}</div>` : ''}
+        </div>`;
+    }).join("") || `<div class="empty-hint">暂无已采集公开信息</div>`;
+
+    document.getElementById("detailBody").innerHTML = `
+      ${renderConclusionHtml(data.conclusion, st.symbol)}
+      ${renderRankHtml(data.rank)}
+      <div id="valRangeContainer">${renderValuationRangeHtml(v)}</div>
+      ${renderMethodsHtml(data.methods)}
+      ${renderSensitivityHtml(data.sensitivity)}
+      ${renderRiskHtml(data.risk)}
+      ${renderDeepReadHtml(data)}
+      <div class="section-title">敏感性假设实时模拟（拖动滑块即刻重算，不改动库内基准）</div>
+      <div class="sliders">
+        <div class="slider-item">
+          <label><span>盈利增速</span><strong id="lblGrowth">${Number(initGrowth).toFixed(1)}%</strong></label>
+          <input type="range" id="slGrowth" min="-10" max="35" step="0.5" value="${initGrowth}" oninput="simulate('${st.symbol}', false)" />
+        </div>
+        <div class="slider-item">
+          <label><span>折现率 WACC</span><strong id="lblWacc">${Number(initWacc).toFixed(1)}%</strong></label>
+          <input type="range" id="slWacc" min="6.5" max="14" step="0.5" value="${initWacc}" oninput="simulate('${st.symbol}', false)" />
+        </div>
+        <div class="slider-item">
+          <label><span>自定义目标PE</span><strong id="lblPe">自动</strong></label>
+          <input type="range" id="slPe" min="6" max="60" step="1" value="${Math.min(60, Math.max(6, Math.round(initPe)))}" oninput="simulate('${st.symbol}', true)" />
+        </div>
+      </div>
+
+      <div class="section-title">近90日股价走势</div>
+      ${buildPriceChart(data.bars)}
+
+      <div class="section-title">近6期核心财务快照</div>
+      ${finRows ? `<table><thead><tr><th>报告期</th><th>ROE</th><th>营业收入</th><th>扣非净利</th><th>扣非同比</th><th>负债率</th></tr></thead><tbody>${finRows}</tbody></table>` : '<div class="empty-hint">暂无财报快照</div>'}
+
+      <div class="section-title">最新公开信息与 AI 增量线索（公告 / 互动易 / 调研 / 行业资讯）</div>
+      ${eventHtml}
+    `;
+    const detailBody = document.getElementById("detailBody");
+    if (detailBody) detailBody.scrollTop = 0;
+  }
+
+  let simTimer = null;
+  function simulate(symbol, useCustomPe) {
+    const g = parseFloat(document.getElementById("slGrowth").value);
+    const w = parseFloat(document.getElementById("slWacc").value);
+    const p = parseFloat(document.getElementById("slPe").value);
+    document.getElementById("lblGrowth").textContent = g.toFixed(1) + "%";
+    document.getElementById("lblWacc").textContent = w.toFixed(1) + "%";
+    document.getElementById("lblPe").textContent = useCustomPe ? p.toFixed(0) + "x" : "自动";
+
+    clearTimeout(simTimer);
+    simTimer = setTimeout(async () => {
+      const payload = { growth_pct: g, discount_rate_pct: w };
+      if (useCustomPe) payload.pe_mult = p;
+      const res = await api(`/api/stocks/${symbol}/simulate`, { method: "POST", body: JSON.stringify(payload) });
+      document.getElementById("valRangeContainer").innerHTML = renderValuationRangeHtml(res);
+    }, 140);
+  }
+
+  async function syncOne(symbol, btn) {
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "抓取中...";
+    try {
+      await api(`/api/sync/stock/${symbol}`, { method: "POST" });
+      await loadOverview();
+      await loadStocks();
+      if (state.selectedSymbol === symbol) await selectStock(symbol);
+    } catch (e) {
+      alert("刷新失败: " + e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  async function triggerSyncAll() {
+    const res = await api("/api/sync/all", { method: "POST" });
+    if (!res.started) alert(res.message);
+    await loadOverview();
+    startSyncPolling();
+  }
+
+  function startSyncPolling() {
+    if (state.pollTimer) return;
+    state.pollTimer = setInterval(async () => {
+      const st = await api("/api/sync/status");
+      if (!st.running) {
+        clearInterval(state.pollTimer);
+        state.pollTimer = null;
+        await loadOverview();
+        await loadStocks();
+        if (state.selectedSymbol) await selectStock(state.selectedSymbol);
+      }
+    }, 4000);
+  }
+
+  async function recomputeAll() {
+    await api("/api/recompute", { method: "POST" });
+    await loadOverview();
+    await loadStocks();
+    if (state.selectedSymbol) await selectStock(state.selectedSymbol);
+  }
+
+  async function deleteStock(symbol) {
+    if (!confirm(`确认将 ${symbol} 移出监控池？`)) return;
+    await api(`/api/stocks/${symbol}`, { method: "DELETE" });
+    state.selectedSymbol = null;
+    document.getElementById("detailBody").innerHTML = `<div class="empty-hint">已移出 ${symbol}</div>`;
+    await loadOverview();
+    await loadStocks();
+  }
+
+  function openAddModal() { document.getElementById("addModal").classList.add("open"); }
+  function closeModal(id) { document.getElementById(id).classList.remove("open"); }
+  function toggleAddMode() {
+    const mode = document.getElementById("addMode").value;
+    document.getElementById("addStockPane").style.display = mode === "stock" ? "block" : "none";
+    document.getElementById("addSectorPane").style.display = mode === "sector" ? "block" : "none";
+  }
+
+  async function submitAddModal() {
+    const mode = document.getElementById("addMode").value;
+    try {
+      if (mode === "stock") {
+        const res = await api("/api/stocks", {
+          method: "POST",
+          body: JSON.stringify({
+            sector_id: document.getElementById("targetSectorSelect").value,
+            symbols_text: document.getElementById("symbolsInput").value,
+            sync_immediately: document.getElementById("syncNowChk").checked,
+          }),
+        });
+        alert(`已添加 ${res.added.length} 只${res.invalid.length ? '，无效代码: ' + res.invalid.join(',') : ''}`);
+      } else {
+        await api("/api/sectors", {
+          method: "POST",
+          body: JSON.stringify({
+            id: document.getElementById("newSecId").value,
+            name: document.getElementById("newSecName").value,
+            valuation_template: document.getElementById("newSecTemplate").value,
+            keywords: document.getElementById("newSecKeywords").value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+          }),
+        });
+      }
+      closeModal("addModal");
+      await loadOverview();
+      await loadStocks();
+    } catch (e) {
+      alert("保存失败: " + e.message);
+    }
+  }
+
+  async function openSettingsModal() {
+    const cfg = await api("/api/settings/llm");
+    document.getElementById("llmBaseUrl").value = cfg.base_url;
+    document.getElementById("llmModel").value = cfg.model;
+    document.getElementById("llmApiKey").value = "";
+    document.getElementById("llmApiKey").placeholder = cfg.has_key ? `当前已保存: ${cfg.masked_key}` : "填入火山方舟或其他 OpenAI 兼容 API Key";
+    document.getElementById("llmTestResult").textContent = "";
+    document.getElementById("settingsModal").classList.add("open");
+  }
+
+  function applyVolcPreset() {
+    document.getElementById("llmBaseUrl").value = "https://ark.cn-beijing.volces.com/api/v3";
+    document.getElementById("llmModel").value = "deepseek-v4-1-flash";
+  }
+
+  async function testLlm() {
+    const out = document.getElementById("llmTestResult");
+    out.textContent = "测试请求中...";
+    out.style.color = "var(--muted)";
+    try {
+      const res = await api("/api/settings/llm/test", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: document.getElementById("llmBaseUrl").value,
+          model: document.getElementById("llmModel").value,
+          api_key: document.getElementById("llmApiKey").value || null,
+        }),
+      });
+      out.textContent = res.message;
+      out.style.color = res.ok ? "var(--green)" : "var(--red)";
+    } catch (e) {
+      out.textContent = "测试异常: " + e.message;
+      out.style.color = "var(--red)";
+    }
+  }
+
+  async function saveLlm() {
+    await api("/api/settings/llm", {
+      method: "POST",
+      body: JSON.stringify({
+        base_url: document.getElementById("llmBaseUrl").value,
+        model: document.getElementById("llmModel").value,
+        api_key: document.getElementById("llmApiKey").value || null,
+      }),
+    });
+    closeModal("settingsModal");
+    await loadOverview();
+  }
+
+
+  // ================= 视图切换 =================
+  const VIEW_IDS = { radar: "viewRadar", compare: "viewCompare", portfolio: "viewPortfolio", risk: "viewRisk" };
+  let currentView = "radar";
+
+  function switchView(name) {
+    currentView = name;
+    Object.entries(VIEW_IDS).forEach(([k, id]) => {
+      const el = document.getElementById(id);
+      if (el) el.classList.toggle("on", k === name);
+    });
+    document.querySelectorAll(".view-nav button").forEach(b => b.classList.toggle("on", b.dataset.view === name));
+    const loaders = { compare: loadCompare, portfolio: loadPortfolio, risk: loadRisk };
+    if (loaders[name]) loaders[name]();
+  }
+
+  // ================= 行业比较 =================
+  async function loadCompare() {
+    const sel = document.getElementById("cmpSector");
+    if (!sel.options.length) {
+      const sectors = state.sectors || [];
+      sel.innerHTML = sectors.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+    }
+    const sectorId = sel.value;
+    if (!sectorId) return;
+    const data = await api(`/api/compare/${sectorId}`);
+    const med = data.medians || {};
+    const sum = data.summary || {};
+    document.getElementById("cmpNote").textContent = data.note || "";
+    const pill = (label, item, unit = "") => item
+      ? `<div style="font-size:12px;"><div class="th-sub">${label}</div><div style="font-weight:700;font-size:15px;">${item.name}<span style="color:var(--muted);font-weight:500;"> ${fmt(item.value, 2)}${unit}</span></div></div>`
+      : "";
+    document.getElementById("cmpSummary").innerHTML = `
+      ${pill("赛道内综合最优", sum.best_composite ? { name: sum.best_composite.name, value: sum.best_composite.score } : null, " 分")}
+      ${pill("估值最低", sum.best_value)}
+      ${pill("ROE 最高", sum.best_quality, "%")}
+      ${pill("成长最快", sum.best_growth, "%")}
+      ${pill("估值最贵", sum.most_expensive)}
+      <div style="font-size:12px;"><div class="th-sub">赛道中位</div>
+        <div style="font-weight:600;">PE ${fmt(med.pe, 1)} · PB ${fmt(med.pb, 2)} · ROE ${fmt(med.roe, 1)}% · 扣非同比 ${fmt(med.yoy_deducted, 1)}%</div></div>`;
+    document.getElementById("cmpTbody").innerHTML = (data.members || []).map(r => `
+      <tr>
+        <td>#${r.rank_in_sector}</td>
+        <td onclick="selectStock('${r.symbol}'); switchView('radar');" style="cursor:pointer;"><strong>${r.name}</strong><div class="ta-meta">${r.symbol}</div></td>
+        <td><span class="rank-score">${fmt(r.composite_score, 1)}</span></td>
+        <td><span class="quad quad-${r.quadrant}">${r.quadrant_cn}</span></td>
+        <td>${fmt(r.pe, 1)}</td>
+        <td>${r.pe_vs_median_pct === null ? "-" : `<span class="badge ${r.pe_vs_median_pct <= 0 ? 'b-green' : 'b-amber'}">${r.pe_vs_median_pct > 0 ? "+" : ""}${fmt(r.pe_vs_median_pct, 1)}%</span>`}</td>
+        <td>${fmt(r.roe, 1)}%</td>
+        <td>${fmt(r.yoy_deducted, 1)}%</td>
+        <td>${fmt(r.cash_quality, 2)}</td>
+        <td>${r.margin_time_adj === null ? "-" : `<span class="badge ${r.margin_time_adj >= 15 ? 'b-green' : r.margin_time_adj >= 0 ? 'b-gray' : 'b-red'}">${r.margin_time_adj > 0 ? "+" : ""}${fmt(r.margin_time_adj, 1)}%</span>`}</td>
+        <td>${r.rank_score === null ? "-" : fmt(r.rank_score, 1)}</td>
+      </tr>`).join("") || `<tr><td colspan="11" class="empty-hint">该赛道暂无数据</td></tr>`;
+  }
+
+  // ================= 组合管理 =================
+  async function loadPortfolio() {
+    const d = await api("/api/portfolio");
+    const t = d.totals || {};
+    const p = d.performance || {};
+    const pf = p.portfolio || {};
+    const bm = p.benchmark || {};
+    document.getElementById("pfKpis").innerHTML = `
+      <div class="kpi"><div class="label">组合市值</div><div class="val">${fmt(t.market_value, 0)}</div><div class="hint">现金 ${fmt(t.cash, 0)}</div></div>
+      <div class="kpi"><div class="label">浮动盈亏</div><div class="val" style="color:${(t.pnl || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(t.pnl, 0)}</div><div class="hint">${fmt(t.pnl_pct, 2)}%</div></div>
+      <div class="kpi"><div class="label">年化收益（重放）</div><div class="val">${fmt(pf.annual_return_pct, 1)}%</div><div class="hint">基准 ${fmt(bm.annual_return_pct, 1)}% · 超额 ${fmt(p.alpha_pct, 1)}%</div></div>
+      <div class="kpi"><div class="label">Sharpe</div><div class="val">${fmt(pf.sharpe, 2)}</div><div class="hint">年化波动 ${fmt(pf.annual_vol_pct, 1)}%</div></div>
+      <div class="kpi"><div class="label">最大回撤</div><div class="val" style="color:var(--red)">${fmt(pf.max_drawdown_pct, 1)}%</div><div class="hint">基准 ${fmt(bm.max_drawdown_pct, 1)}%</div></div>`;
+
+    document.getElementById("pfTbody").innerHTML = (d.positions || []).map(r => `
+      <tr>
+        <td><strong>${r.name}</strong><div class="ta-meta">${r.symbol}</div></td>
+        <td class="ta-meta">${r.sector_name || "-"}</td>
+        <td>${fmt(r.shares, 0)}</td>
+        <td>${fmt(r.cost_price, 2)}</td>
+        <td>${fmt(r.price, 2)}</td>
+        <td>${fmt(r.market_value, 0)}</td>
+        <td style="color:${r.pnl >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(r.pnl, 0)}</td>
+        <td style="color:${(r.pnl_pct || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(r.pnl_pct, 2)}%</td>
+        <td>${fmt(r.weight_pct, 1)}%</td>
+        <td><button class="mini" onclick="removePosition('${r.symbol}')">移除</button></td>
+      </tr>`).join("") || `<tr><td colspan="10" class="empty-hint">暂无持仓</td></tr>`;
+
+    document.getElementById("pfPerf").innerHTML = `
+      <div class="metric-row"><span>组合年化收益</span><strong>${fmt(pf.annual_return_pct, 2)}%</strong></div>
+      <div class="metric-row"><span>组合年化波动</span><strong>${fmt(pf.annual_vol_pct, 2)}%</strong></div>
+      <div class="metric-row"><span>Sharpe（无风险 ${fmt(p.risk_free_pct, 1)}%）</span><strong>${fmt(pf.sharpe, 2)}</strong></div>
+      <div class="metric-row"><span>最大回撤</span><strong style="color:var(--red)">${fmt(pf.max_drawdown_pct, 2)}%</strong></div>
+      <div class="metric-row"><span>全池等权基准年化</span><strong>${fmt(bm.annual_return_pct, 2)}%</strong></div>
+      <div class="metric-row"><span>超额收益 Alpha</span><strong style="color:${(p.alpha_pct || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${fmt(p.alpha_pct, 2)}%</strong></div>
+      <div class="th-sub" style="margin-top:8px;">回放窗口 ${fmt(pf.days, 0)} 个交易日，按当前权重近似</div>`;
+
+    const c = d.concentration || {};
+    document.getElementById("pfConc").innerHTML = `
+      <div class="metric-row"><span>第一大持仓</span><strong>${fmt(c.top1_pct, 1)}%</strong></div>
+      <div class="metric-row"><span>前五大合计</span><strong>${fmt(c.top5_pct, 1)}%</strong></div>
+      <div class="metric-row"><span>行业 HHI</span><strong>${fmt(c.sector_hhi, 0)}</strong></div>
+      ${(c.sector_weights || []).map(w => `<div class="metric-row"><span>${w.sector}</span><span>${fmt(w.weight_pct, 1)}%</span></div>`).join("")}
+      ${(d.warnings || []).map(w => `<div class="risk-flag"><span class="lv lv-medium">!</span><span>${w}</span></div>`).join("")}`;
+  }
+
+  async function addPosition() {
+    const symbol = document.getElementById("pfSymbol").value.trim();
+    const shares = Number(document.getElementById("pfShares").value);
+    const cost = Number(document.getElementById("pfCost").value);
+    if (!symbol || !shares || !cost) { alert("请填写代码、股数、成本价"); return; }
+    await api("/api/portfolio", { method: "POST", body: JSON.stringify({ symbol, shares, cost_price: cost, note: document.getElementById("pfNote").value }) });
+    document.getElementById("pfSymbol").value = "";
+    document.getElementById("pfShares").value = "";
+    document.getElementById("pfCost").value = "";
+    await loadPortfolio();
+  }
+
+  async function removePosition(symbol) {
+    await api(`/api/portfolio/${symbol}`, { method: "DELETE" });
+    await loadPortfolio();
+  }
+
+  async function saveCash() {
+    const amount = Number(document.getElementById("pfCash").value || 0);
+    await api("/api/portfolio/cash", { method: "POST", body: JSON.stringify({ amount }) });
+    await loadPortfolio();
+  }
+
+  // ================= 风险监测 =================
+  async function loadRisk() {
+    const d = await api("/api/risk/overview?limit=20");
+    const gc = d.grade_counts || {};
+    document.getElementById("riskKpis").innerHTML = `
+      <div class="kpi"><div class="label">已体检标的</div><div class="val">${d.count}</div><div class="hint">财务 / 估值 / 市场三维</div></div>
+      <div class="kpi"><div class="label">高风险标的</div><div class="val" style="color:var(--red)">${d.high_risk_count}</div><div class="hint">风险分 ≥ 60</div></div>
+      <div class="kpi"><div class="label">中风险标的</div><div class="val" style="color:var(--amber)">${gc.medium || 0}</div><div class="hint">需跟踪现金流与估值分位</div></div>
+      <div class="kpi"><div class="label">低风险标的</div><div class="val" style="color:var(--green)">${gc.low || 0}</div><div class="hint">财务与估值共振风险低</div></div>`;
+    document.getElementById("riskTbody").innerHTML = (d.items || []).map(r => `
+      <tr>
+        <td><span class="rank-score">${fmt(r.risk_score, 0)}</span></td>
+        <td><span class="badge ${r.risk_grade === 'high' ? 'b-red' : r.risk_grade === 'medium' ? 'b-amber' : 'b-green'}">${r.risk_grade_cn}</span></td>
+        <td onclick="selectStock('${r.symbol}'); switchView('radar');" style="cursor:pointer;"><strong>${r.name}</strong><div class="ta-meta">${r.symbol}</div></td>
+        <td>${fmt(r.dimension_scores.financial, 0)}</td>
+        <td>${fmt(r.dimension_scores.valuation, 0)}</td>
+        <td>${fmt(r.dimension_scores.market, 0)}</td>
+        <td style="max-width:420px;white-space:normal;line-height:1.5;font-size:11px;color:#64748b;">${(r.top_flags || []).join("；") || "-"}</td>
+        <td>${fmt(r.metrics.annual_vol_pct, 1)}%</td>
+        <td>${fmt(r.metrics.max_drawdown_1y_pct, 1)}%</td>
+      </tr>`).join("") || `<tr><td colspan="9" class="empty-hint">暂无数据</td></tr>`;
+  }
+
+  // ================= 详情：多方法 / 敏感性 / 风险 =================
+  function renderMethodsHtml(v) {
+    if (!v || !v.methods || !v.methods.length) return "";
+    const agreeCls = { high: "b-green", medium: "b-amber", low: "b-red" }[v.agreement] || "b-gray";
+    const rows = v.methods.map(m => `
+      <tr>
+        <td>${m.name}</td>
+        <td style="text-align:right;font-weight:600;">${fmt(m.value, 2)}</td>
+        <td style="text-align:right;color:${(m.upside_pct || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${m.upside_pct === null ? "-" : (m.upside_pct > 0 ? "+" : "") + fmt(m.upside_pct, 1) + "%"}</td>
+        <td style="text-align:right;color:var(--muted);">${fmt(m.weight * 100, 0)}%</td>
+        <td class="ta-meta">${m.note || ""}</td>
+      </tr>`).join("");
+    return `
+      <div class="section-title">六种方法交叉验证</div>
+      <div class="range-box">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span style="font-size:22px;font-weight:800;">${fmt(v.consensus, 2)}</span>
+          <span class="th-sub">加权共识价</span>
+          <span class="badge ${agreeCls}">${v.agreement_cn} · 分歧 ${fmt(v.dispersion_pct, 1)}%</span>
+          <span class="th-sub">区间 ${fmt(v.low, 2)} ~ ${fmt(v.high, 2)}</span>
+        </div>
+        <div class="th-sub" style="margin:6px 0 8px;">${v.note || ""}</div>
+        <div class="mini-wrap"><table class="mini-table">
+          <thead><tr><th>方法</th><th style="text-align:right;">目标价</th><th style="text-align:right;">相对现价</th><th style="text-align:right;">权重</th><th>口径</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>
+      </div>`;
+  }
+
+  function renderSensitivityHtml(sens) {
+    if (!sens) return "";
+    const heat = (val, isBase) => {
+      if (val === null || val === undefined) return `<td>${"-"}</td>`;
+      const cls = isBase ? "heat-base" : (val >= 15 ? "heat-up" : val <= -15 ? "heat-down" : "");
+      return `<td class="${cls}">${val > 0 ? "+" : ""}${val.toFixed(1)}%</td>`;
+    };
+    const pe = sens.pe_grid || {};
+    let peHtml = "";
+    if (pe.available) {
+      peHtml = `<div class="grid-title">① 目标 PE × EPS 情景 → 目标价（格内为相对现价）</div>
+        <div class="mini-wrap"><table class="mini-table heat">
+        <thead><tr><th>EPS \\ PE</th>${pe.pe_axis.map(x => `<th style="text-align:center;">${x}x</th>`).join("")}</tr></thead>
+        <tbody>${pe.margins.map((row, i) => `<tr><th>${pe.eps_axis_pct[i]}%</th>${row.map((m, j) => heat(m, i === 2 && j === 2)).join("")}</tr>`).join("")}</tbody>
+        </table></div>`;
+    }
+    const dcf = sens.dcf_grid || {};
+    let dcfHtml = "";
+    if (dcf.available) {
+      dcfHtml = `<div class="grid-title">② 折现率 × 永续增速 → DCF 目标价（格内为相对现价）</div>
+        <div class="mini-wrap"><table class="mini-table heat">
+        <thead><tr><th>折现率 \\ 永续</th>${dcf.terminal_axis.map(x => `<th style="text-align:center;">${x}%</th>`).join("")}</tr></thead>
+        <tbody>${dcf.margins.map((row, i) => `<tr><th>${dcf.rate_axis[i]}%</th>${row.map((m, j) => heat(m, i === 2 && j === 2)).join("")}</tr>`).join("")}</tbody>
+        </table></div>`;
+    }
+    if (!peHtml && !dcfHtml) return "";
+    const a = sens.assumptions || {};
+    return `<div class="section-title">估值敏感性矩阵</div>
+      <div class="range-box">
+        <div class="th-sub">基准假设：EPS ${fmt(a.eps, 2)} · PE ${fmt(a.pe_base, 1)}x · 增速 ${fmt(a.growth_pct, 1)}% · 折现率 ${fmt(a.discount_rate_pct, 1)}%</div>
+        ${peHtml}${dcfHtml}
+        <div class="th-sub" style="margin-top:6px;">蓝框格为当前基准假设；红色为下行 15% 以上，绿色为上行 15% 以上。</div>
+      </div>`;
+  }
+
+  function renderRiskHtml(r) {
+    if (!r) return "";
+    const cls = r.risk_grade === "high" ? "b-red" : r.risk_grade === "medium" ? "b-amber" : "b-green";
+    const dims = r.dimensions || {};
+    const block = (key, title) => `
+      <div style="margin-top:8px;"><strong style="font-size:12px;">${title}（${fmt((r.dimension_scores || {})[key], 0)} 分）</strong>
+        ${(dims[key] || []).map(f => `<div class="risk-flag"><span class="lv lv-${f.level}">${f.level === 'high' ? '高' : f.level === 'medium' ? '中' : '低'}</span><span>${f.text}</span></div>`).join("")}
+      </div>`;
+    return `
+      <div class="section-title">风险体检与压力测试</div>
+      <div class="range-box">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <span style="font-size:24px;font-weight:800;">${fmt(r.risk_score, 0)}</span><span class="th-sub">/ 100</span>
+          <span class="badge ${cls}">${r.risk_grade_cn}</span>
+        </div>
+        ${block("financial", "财务风险")}${block("valuation", "估值风险")}${block("market", "市场风险")}
+        <div class="grid-title">压力测试（若市场按历史悲观区间定价）</div>
+        <div class="mini-wrap"><table class="mini-table">
+          <thead><tr><th>情形</th><th style="text-align:right;">对应股价</th><th style="text-align:right;">相对现价</th><th>说明</th></tr></thead>
+          <tbody>${(r.stress || []).map(x => `<tr>
+            <td>${x.name}</td>
+            <td style="text-align:right;">${fmt(x.target, 2)}</td>
+            <td style="text-align:right;color:${x.drawdown_pct >= 0 ? 'var(--green)' : 'var(--red)'}">${x.drawdown_pct > 0 ? "+" : ""}${fmt(x.drawdown_pct, 1)}%</td>
+            <td class="ta-meta">${x.note}</td></tr>`).join("")}</tbody>
+        </table></div>
+      </div>`;
+  }
+
+  (async function init() {
+    await loadOverview();
+    await loadStocks();
+  })();
+</script>
+</body>
+</html>

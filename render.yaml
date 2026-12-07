@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: astock-radar
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/overview
+    autoDeploy: true
+    envVars:
+      - key: DB_PATH
+        value: /tmp/radar.db
+      - key: FETCH_DIRECT
+        value: "true"
+      - key: READONLY_MODE
+        value: "false"
+      - key: WEB_AUTH_ALL
+        value: "false"
