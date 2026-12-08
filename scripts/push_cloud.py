@@ -192,11 +192,13 @@ def main() -> int:
         info("没有需要提交的改动（内容与线上一致）")
 
     # ---------- 4/4 推送 ----------
-    step("[4/4] 推送到 GitHub（可能需要你在弹窗里登录）...")
-    code = run(["git", "push", "origin", "main"], cwd=DEPLOY)
+    step("[4/4] 推送到 GitHub（首次需要输入一次凭据）...")
+    # wincred 会把凭据存进 Windows 凭据管理器，第二次开始无需再输入
+    code = run(["git", "-c", "credential.helper=wincred", "push", "origin", "main"], cwd=DEPLOY)
     if code != 0:
         bad("推送失败。按提示处理：")
-        bad("  - 弹出 GitHub 登录窗口：用账号 Maye-Hu 登录一次")
+        bad("  - 提示 could not read Username / No such device：请改用 scripts\\push_once.bat 手动输入一次")
+        bad("  - 提示 Authentication failed：GitHub 不收登录密码，密码处要粘贴 Personal Access Token")
         bad("  - 提示 no upstream branch：git push -u origin main")
         bad("  - 提示网络超时：开代理后重试")
         return 1
