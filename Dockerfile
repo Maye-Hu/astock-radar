@@ -28,7 +28,9 @@ RUN mkdir -p /data && (cp -n /seed/radar.db /data/radar.db || true) && chmod -R 
 
 EXPOSE 7860
 
+# Render / Koyeb 会注入 PORT 环境变量（默认 10000），Hugging Face 用 7860：
+# 统一读 ${PORT:-7860}，同一份镜像在两边都能起来
 HEALTHCHECK --interval=60s --timeout=10s --start-period=40s --retries=3 \
-    CMD curl -fsS http://127.0.0.1:7860/api/overview >/dev/null || exit 1
+    CMD sh -c 'curl -fsS "http://127.0.0.1:${PORT:-7860}/api/overview" >/dev/null || exit 1'
 
-CMD ["python", "-m", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "7860"]
+CMD ["sh", "-c", "python -m uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-7860}"]

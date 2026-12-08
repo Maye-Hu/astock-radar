@@ -113,13 +113,16 @@ def compute_time_horizon_targets(
     return out
 
 
-def estimate_base_growth_pct(financials: list[dict[str, Any]]) -> tuple[float, float, str]:
+def estimate_base_growth_pct(financials: list[dict[str, Any]]) -> tuple[float, float, str, float]:
     """
     基于历史扣非净利润与营收趋势计算稳健基准增速（%），并检测是否出现「增速换挡/景气回落」。
-    返回: (base_growth_pct, regime_discount_mult, growth_note)
+    返回: (base_growth_pct, regime_discount_mult, growth_note, raw_growth_pct)
+
+    raw_growth_pct 是封顶前的原始混合增速，只用于展示（让 76% CAGR 与 105% CAGR
+    在表格里不至于都显示成 32.0%），估值一律用封顶后的 base_growth_pct。
     """
     if not financials:
-        return 8.0, 1.0, "缺少多期财报，采用保守名义增速 8.0%"
+        return 8.0, 1.0, "缺少多期财报，采用保守名义增速 8.0%", 8.0
 
     annual = [f for f in financials if str(f.get("report_date", "")).endswith("12-31")]
     cagr = None
@@ -164,8 +167,9 @@ def estimate_base_growth_pct(financials: list[dict[str, Any]]) -> tuple[float, f
         blended = 8.0
         note_parts.append("同比缺口，回退默认 8.0%")
 
+    raw_g = round(_clip(blended, -60.0, 200.0), 2)
     final_g = round(_clip(blended, -12.0, 32.0), 2)
-    return final_g, regime_mult, "；".join(note_parts) if note_parts else "历史增速基准"
+    return final_g, regime_mult, "；".join(note_parts) if note_parts else "历史增速基准", raw_g
 
 
 def _simple_dcf_price(
@@ -297,7 +301,7 @@ def compute_valuation(
     peer_med_pb = round(median(peer_pbs), 2) if len(peer_pbs) >= 3 else None
     peer_med_ps = round(median(peer_pss), 2) if len(peer_pss) >= 3 else None
 
-    base_growth_pct, regime_mult, growth_note = estimate_base_growth_pct(financials)
+    base_growth_pct, regime_mult, growth_note, raw_growth_pct = estimate_base_growth_pct(financials)
     clipped_ai_adj = _clip(ai_growth_adj_pct, -8.0, 10.0)
 
     # 行业景气周期：确定性折价（降估值阶段不享受历史均值回归溢价）
@@ -585,6 +589,7 @@ def compute_valuation(
             "peer_median_pe": peer_med_pe,
             "peer_median_pb": peer_med_pb,
             "base_growth_pct": base_growth_pct,
+            "raw_growth_pct": 0.0,
             "ai_growth_adj_pct": clipped_ai_adj,
             "hype_warning": hype.hype_warning,
             "hype_reasons": hype.reasons,
@@ -719,6 +724,7 @@ def compute_valuation(
         "peer_median_pe": peer_med_pe,
         "peer_median_pb": peer_med_pb,
         "base_growth_pct": base_growth_pct,
+        "raw_growth_pct": raw_growth_pct,
         "ai_growth_adj_pct": clipped_ai_adj,
         "hype_warning": hype.hype_warning,
         "hype_reasons": hype.reasons,
@@ -731,6 +737,7 @@ def compute_valuation(
         "breakdown": {
             "sub_models": sub_models,
             "growth_note": growth_note,
+            "raw_growth_pct": raw_growth_pct,
             "growth_regime_note": notes_regime_growth,
             "effective_growth_pct": neutral_g,
             "discount_rate_pct": discount_rate,

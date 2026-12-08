@@ -276,6 +276,33 @@
     .form-row label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .form-row input, .form-row select, .form-row textarea { width: 100%; }
     .modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+    .modal.modal-wide { width: min(760px, 94vw); max-height: 88vh; overflow-y: auto; }
+    .kw-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .kw-chips span {
+      font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer;
+      background: var(--panel-2, #1a2233); border: 1px solid var(--line, #2a3446); color: var(--muted);
+    }
+    .kw-chips span:hover { color: var(--fg); border-color: var(--accent, #4c8dff); }
+    .hint-inline { font-size: 12px; color: var(--muted); font-weight: 400; }
+    .inline-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .inline-row label { margin: 0; }
+    .ghost-btn {
+      background: transparent; border: 1px solid var(--line, #2a3446); color: var(--fg);
+      padding: 6px 12px; border-radius: 6px; cursor: pointer; font-size: 13px;
+    }
+    .ghost-btn:hover { border-color: var(--accent, #4c8dff); }
+    .ghost-btn:disabled { opacity: .55; cursor: default; }
+    .pick-hint { font-size: 12px; color: var(--muted); margin: 10px 0 6px; line-height: 1.6; }
+    .pick-hint.ok { color: var(--green, #35c07a); }
+    .pick-hint.bad { color: var(--red, #e0555a); }
+    .pick-table { width: 100%; font-size: 12.5px; }
+    .pick-table th, .pick-table td { padding: 5px 6px; }
+    .pick-table td.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+    .pick-table td.up { color: var(--green, #35c07a); }
+    .pick-table td.down { color: var(--red, #e0555a); }
+    .pick-table td.muted { color: var(--muted); }
+    .pick-sel { max-height: 300px; overflow-y: auto; }
+    .roe-warn { color: #b45309; font-weight: 700; margin-left: 1px; }
     .empty-hint { color: var(--muted); text-align: center; padding: 28px 12px; }
 
     /* ---- 视图切换 ---- */
@@ -534,16 +561,45 @@
 
 <!-- 添加股票 / 赛道弹窗 -->
 <div class="modal-backdrop" id="addModal">
-  <div class="modal">
+  <div class="modal modal-wide">
     <h3>添加监控股票或新建行业赛道</h3>
     <div class="form-row">
-      <label>模式选择</label>
+      <label>我想做什么</label>
       <select id="addMode" onchange="toggleAddMode()">
-        <option value="stock">向已有赛道批量添加股票代码</option>
-        <option value="sector">新建自定义行业赛道</option>
+        <option value="auto">① 输入一个板块词，自动挑出业绩最好的几只（推荐）</option>
+        <option value="stock">② 我知道代码，批量添加到已有赛道</option>
+        <option value="sector">③ 只建一个空赛道，之后自己加股票</option>
       </select>
     </div>
-    <div id="addStockPane">
+
+    <div id="addAutoPane">
+      <div class="form-row">
+        <label>板块 / 主题关键词</label>
+        <input id="autoKeyword" placeholder="例如：贵金属、半导体、储能、医药、军工、煤炭、机器人" onkeydown="if(event.key==='Enter'){event.preventDefault();previewAuto();}" />
+        <div class="kw-chips" id="kwChips">
+          <span onclick="pickKeyword('贵金属')">贵金属</span>
+          <span onclick="pickKeyword('半导体')">半导体</span>
+          <span onclick="pickKeyword('储能')">储能</span>
+          <span onclick="pickKeyword('创新药')">创新药</span>
+          <span onclick="pickKeyword('军工')">军工</span>
+          <span onclick="pickKeyword('煤炭')">煤炭</span>
+          <span onclick="pickKeyword('电网')">电网</span>
+          <span onclick="pickKeyword('机器人')">机器人</span>
+        </div>
+      </div>
+      <div class="form-row inline-row">
+        <label>纳入只数</label>
+        <input id="autoPick" type="number" value="6" min="1" max="20" style="width:80px;" />
+        <button class="ghost-btn" id="previewBtn" onclick="previewAuto()">先看看能选出谁</button>
+        <span class="hint-inline">按 ROE、净利润增速、营收增速、毛利率综合排序，自动剔除 ST 与亏损股</span>
+      </div>
+      <div id="autoResult"></div>
+      <div class="form-row" id="autoSyncRow" style="display:none;">
+        <label><input type="checkbox" id="autoSyncChk" checked style="width:auto;" /> 建好后立刻抓取行情和财报（后台进行，不用等）</label>
+      </div>
+    </div>
+
+    <div id="addStockPane" style="display:none;">
       <div class="form-row">
         <label>目标赛道</label>
         <select id="targetSectorSelect"></select>
@@ -553,11 +609,11 @@
         <textarea id="symbolsInput" rows="3" placeholder="例如：600406, 002371"></textarea>
       </div>
       <div class="form-row">
-        <label><input type="checkbox" id="syncNowChk" checked style="width:auto;" /> 添加后立即抓取前 5 只（其余随盘后批处理）</label>
+        <label><input type="checkbox" id="syncNowChk" style="width:auto;" /> 添加后在后台抓取数据（不勾选就等下次全池更新）</label>
       </div>
     </div>
+
     <div id="addSectorPane" style="display:none;">
-      <div class="form-row"><label>赛道英文 ID（如 robotics）</label><input id="newSecId" placeholder="robotics" /></div>
       <div class="form-row"><label>赛道名称</label><input id="newSecName" placeholder="工业机器人与自动化" /></div>
       <div class="form-row">
         <label>估值模板</label>
@@ -567,11 +623,13 @@
           <option value="cyclical_pb_roe">周期/高股息能源金融 (PB-ROE + PB分位)</option>
         </select>
       </div>
-      <div class="form-row"><label>新闻匹配关键词（逗号分隔）</label><input id="newSecKeywords" placeholder="机器人, 减速器, 工业自动化" /></div>
+      <div class="form-row"><label>新闻匹配关键词（逗号分隔，可留空）</label><input id="newSecKeywords" placeholder="机器人, 减速器, 工业自动化" /></div>
+      <div class="form-row"><label class="hint-inline">赛道 ID 会自动生成，不用你填</label></div>
     </div>
+
     <div class="modal-foot">
       <button onclick="closeModal('addModal')">取消</button>
-      <button class="primary" onclick="submitAddModal()">确认保存</button>
+      <button class="primary" id="addSubmitBtn" onclick="submitAddModal()">确认保存</button>
     </div>
   </div>
 </div>
@@ -613,7 +671,14 @@
     const res = await fetch(url, { headers: { "Content-Type": "application/json" }, ...opts });
     if (!res.ok) {
       const txt = await res.text();
-      throw new Error(txt || res.statusText);
+      // FastAPI 的报错是 JSON，小白看不懂，这里翻译成人话
+      let msg = txt || res.statusText;
+      try {
+        const j = JSON.parse(txt);
+        if (typeof j.detail === "string") msg = j.detail;
+        else if (Array.isArray(j.detail)) msg = j.detail.map(d => `${(d.loc || []).slice(1).join(".") || "参数"}：${d.msg}`).join("；");
+      } catch (_) { /* 非 JSON 就用原文 */ }
+      throw new Error(msg);
     }
     return res.json();
   }
@@ -792,7 +857,7 @@
           <td>${cycleBadge}</td>
           <td>${fmt(r.pe_ttm,1)}<br><span style="color:var(--muted);font-size:10px;">分位 ${fmt(r.pe_percentile_5y,0,'%')}</span></td>
           <td>${fmt(r.pb,2)}<br><span style="color:var(--muted);font-size:10px;">分位 ${fmt(r.pb_percentile_5y,0,'%')}</span></td>
-          <td>${fmt(r.base_growth_pct,1,'%')}${r.ai_growth_adj_pct ? `<br><span style="color:var(--primary);font-size:10px;">AI ${r.ai_growth_adj_pct>0?'+':''}${fmt(r.ai_growth_adj_pct,1,'%')}</span>` : ''}</td>
+          <td>${fmt(r.raw_growth_pct ?? r.base_growth_pct,1,'%')}${(r.raw_growth_pct != null && r.base_growth_pct != null && r.raw_growth_pct - r.base_growth_pct > 0.5) ? `<br><span style="color:var(--muted);font-size:10px;" title="估值按封顶后的 ${fmt(r.base_growth_pct,1,'%')} 测算，避免超高增速推出天价">封顶 ${fmt(r.base_growth_pct,0,'%')}</span>` : ''}${r.ai_growth_adj_pct ? `<br><span style="color:var(--primary);font-size:10px;">AI ${r.ai_growth_adj_pct>0?'+':''}${fmt(r.ai_growth_adj_pct,1,'%')}</span>` : ''}</td>
           <td>${hypeTag}</td>
         </tr>`;
     }).join("");
@@ -1265,18 +1330,112 @@
     await loadStocks();
   }
 
-  function openAddModal() { document.getElementById("addModal").classList.add("open"); }
+  function openAddModal() {
+    const sel = document.getElementById("targetSectorSelect");
+    sel.innerHTML = state.sectors.map(s => `<option value="${s.id}">${s.name}</option>`).join("");
+    document.getElementById("autoResult").innerHTML = "";
+    document.getElementById("autoSyncRow").style.display = "none";
+    document.getElementById("autoKeyword").value = "";
+    document.getElementById("addMode").value = "auto";
+    toggleAddMode();
+    document.getElementById("addModal").classList.add("open");
+  }
   function closeModal(id) { document.getElementById(id).classList.remove("open"); }
   function toggleAddMode() {
     const mode = document.getElementById("addMode").value;
+    document.getElementById("addAutoPane").style.display = mode === "auto" ? "block" : "none";
     document.getElementById("addStockPane").style.display = mode === "stock" ? "block" : "none";
     document.getElementById("addSectorPane").style.display = mode === "sector" ? "block" : "none";
   }
 
+  function pickKeyword(kw) {
+    document.getElementById("autoKeyword").value = kw;
+    previewAuto();
+  }
+
+  let autoPreview = null;
+
+  async function previewAuto() {
+    const kw = document.getElementById("autoKeyword").value.trim();
+    const box = document.getElementById("autoResult");
+    if (!kw) { box.innerHTML = `<div class="pick-hint bad">先输入一个板块词，比如「贵金属」</div>`; return; }
+    const btn = document.getElementById("previewBtn");
+    btn.disabled = true;
+    btn.textContent = "筛选中…";
+    box.innerHTML = `<div class="pick-hint">正在读取全市场最新业绩报表，约 3~5 秒…</div>`;
+    try {
+      const pick = Number(document.getElementById("autoPick").value) || 6;
+      const data = await api("/api/sectors/preview", {
+        method: "POST",
+        body: JSON.stringify({ keyword: kw, pick }),
+      });
+      autoPreview = data;
+      if (!data.ok) {
+        box.innerHTML = `<div class="pick-hint bad">${data.message || "没有找到标的"}</div>`;
+        document.getElementById("autoSyncRow").style.display = "none";
+        return;
+      }
+      const rows = data.picked.map((p, i) => `
+        <tr>
+          <td><input type="checkbox" class="pick-cb" data-symbol="${p.symbol}" checked style="width:auto;" /></td>
+          <td class="mono">${p.symbol}</td>
+          <td>${p.name}</td>
+          <td class="muted">${p.industry || "-"}</td>
+          <td class="${p.roe >= 15 ? "up" : p.roe >= 8 ? "" : "down"}">${fmt(p.roe, 1, "%")}${p.roe_abnormal ? '<span class="roe-warn" title="ROE 异常偏高，多为净资产薄或一次性收益，PB 可能很高，谨慎选入">*</span>' : ""}</td>
+          <td class="${(p.profit_yoy ?? 0) > 0 ? "up" : "down"}">${p.profit_yoy === null ? "-" : fmt(p.profit_yoy, 1, "%")}</td>
+          <td class="${(p.rev_yoy ?? 0) > 0 ? "up" : "down"}">${p.rev_yoy === null ? "-" : fmt(p.rev_yoy, 1, "%")}</td>
+          <td>${fmt(p.gross_margin, 1, "%")}</td>
+          <td class="rank-score">${fmt(p.score, 1)}</td>
+        </tr>`).join("");
+      const more = data.candidates.length - data.picked.length;
+      box.innerHTML = `
+        <div class="pick-hint ok">${data.message}（${data.period ? data.period.slice(0, 4) + "年" + data.period.slice(4, 6) + "月报表" : ""}）</div>
+        <table class="mini-table pick-table">
+          <thead><tr>
+            <th><input type="checkbox" checked onchange="toggleAllPick(this)" style="width:auto;" /></th>
+            <th>代码</th><th>名称</th><th>行业</th><th>ROE</th><th>净利同比</th><th>营收同比</th><th>毛利率</th><th>业绩分</th>
+          </tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <div class="pick-hint muted">${more > 0 ? `另有 ${more} 只同行业合格标的未列出，取消勾选不想要的即可。` : "同行业合格标的已全部列出。"}</div>`;
+      document.getElementById("autoSyncRow").style.display = "block";
+    } catch (e) {
+      box.innerHTML = `<div class="pick-hint bad">筛选失败：${e.message}</div>`;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "重新筛选";
+    }
+  }
+
+  function toggleAllPick(cb) {
+    document.querySelectorAll(".pick-cb").forEach(x => { x.checked = cb.checked; });
+  }
+
   async function submitAddModal() {
     const mode = document.getElementById("addMode").value;
+    const btn = document.getElementById("addSubmitBtn");
     try {
-      if (mode === "stock") {
+      btn.disabled = true;
+      if (mode === "auto") {
+        const kw = document.getElementById("autoKeyword").value.trim();
+        if (!kw) { alert("先输入一个板块词"); return; }
+        if (!autoPreview || !autoPreview.ok || autoPreview.keyword !== kw) {
+          await previewAuto();
+          if (!autoPreview || !autoPreview.ok) { alert("先点「先看看能选出谁」，确认名单后再保存"); return; }
+        }
+        const chosen = Array.from(document.querySelectorAll(".pick-cb")).filter(c => c.checked).map(c => c.dataset.symbol);
+        if (!chosen.length) { alert("至少勾选一只"); return; }
+        const res = await api("/api/sectors/auto", {
+          method: "POST",
+          body: JSON.stringify({
+            keyword: kw,
+            pick: Number(document.getElementById("autoPick").value) || 6,
+            symbols: chosen,
+            sync: document.getElementById("autoSyncChk").checked,
+          }),
+        });
+        alert(res.message);
+      } else if (mode === "stock") {
         const res = await api("/api/stocks", {
           method: "POST",
           body: JSON.stringify({
@@ -1285,23 +1444,25 @@
             sync_immediately: document.getElementById("syncNowChk").checked,
           }),
         });
-        alert(`已添加 ${res.added.length} 只${res.invalid.length ? '，无效代码: ' + res.invalid.join(',') : ''}`);
+        alert(res.message + (res.invalid.length ? `；以下代码无效已跳过：${res.invalid.join(", ")}` : ""));
       } else {
-        await api("/api/sectors", {
+        const res = await api("/api/sectors", {
           method: "POST",
           body: JSON.stringify({
-            id: document.getElementById("newSecId").value,
             name: document.getElementById("newSecName").value,
             valuation_template: document.getElementById("newSecTemplate").value,
             keywords: document.getElementById("newSecKeywords").value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
           }),
         });
+        alert(res.message || "赛道已创建");
       }
       closeModal("addModal");
       await loadOverview();
       await loadStocks();
     } catch (e) {
-      alert("保存失败: " + e.message);
+      alert("保存失败：" + e.message);
+    } finally {
+      btn.disabled = false;
     }
   }
 

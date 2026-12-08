@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import shutil
 import sqlite3
+import time
 import zipfile
 from pathlib import Path
 
@@ -55,9 +56,17 @@ def build_seed_db() -> Path | None:
         print("!! 未找到 data/radar.db，将打包成空库版本")
         return None
     SEED_PATH.parent.mkdir(parents=True, exist_ok=True)
-    if SEED_PATH.exists():
-        SEED_PATH.unlink()
-    shutil.copy2(src, SEED_PATH)
+    for attempt in range(3):
+        try:
+            if SEED_PATH.exists():
+                SEED_PATH.unlink()
+            shutil.copy2(src, SEED_PATH)
+            break
+        except (PermissionError, OSError) as exc:
+            if attempt == 2:
+                print(f"!! 无法写入种子库（{exc}），请关闭正在运行的看板服务后重试")
+                raise SystemExit(1) from exc
+            time.sleep(1.0)
 
     conn = sqlite3.connect(SEED_PATH)
     try:
@@ -68,7 +77,12 @@ def build_seed_db() -> Path | None:
         for key in SEED_PURGE_SETTINGS:
             conn.execute("DELETE FROM settings WHERE key = ?", (key,))
         conn.commit()
-        conn.execute("VACUUM")
+        # VACUUM 只是压缩体积，某些环境（临时目录不可写、被安全软件锁定）会报
+        # "unable to open database file"，失败不影响打包，直接跳过即可。
+        try:
+            conn.execute("VACUUM")
+        except sqlite3.OperationalError:
+            pass
     finally:
         conn.close()
 

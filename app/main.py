@@ -53,6 +53,7 @@ from app.engine.valuation import compute_valuation
 from app.fetchers.sources import rematch_news_pool, run_news_sources, source_health_report
 from app.fetchers.common import normalize_symbol
 from app.fetchers.market_data import list_baostock_industries
+from app.fetchers.screener import infer_template, make_sector_id, screen_by_keyword
 from app.pipeline import (
     _load_bars,
     _load_financials,
@@ -131,11 +132,26 @@ class AddStocksRequest(BaseModel):
 
 
 class CreateSectorRequest(BaseModel):
-    id: str = Field(..., min_length=2, max_length=40)
+    # id 允许留空：小白用户不需要知道什么叫"赛道英文 ID"，留空自动生成
+    id: str = Field(default="", max_length=40)
     name: str = Field(..., min_length=1, max_length=60)
-    valuation_template: str = Field(..., pattern="^(manufacturing_pe_dcf|cyclical_pb_roe|growth_peg_ps)$")
+    valuation_template: str = Field(default="manufacturing_pe_dcf", pattern="^(manufacturing_pe_dcf|cyclical_pb_roe|growth_peg_ps)$")
     keywords: list[str] = Field(default_factory=list)
     description: str = ""
+
+
+class SectorPreviewRequest(BaseModel):
+    keyword: str = Field(..., min_length=1, max_length=30)
+    pick: int = Field(default=6, ge=1, le=20)
+
+
+class SectorAutoRequest(BaseModel):
+    keyword: str = Field(..., min_length=1, max_length=30)
+    pick: int = Field(default=6, ge=1, le=20)
+    name: str = ""
+    template: str = ""  # 留空则按关键词自动推断
+    symbols: list[str] = Field(default_factory=list)  # 留空则用自动筛选结果
+    sync: bool = True
 
 
 class SimulateRequest(BaseModel):
@@ -501,8 +517,17 @@ def api_simulate_valuation(symbol: str, req: SimulateRequest) -> dict[str, Any]:
     )
 
 
+def _sync_symbols_bg(symbols: list[str]) -> None:
+    """后台逐只抓取，失败不影响其他标的。放在线程里跑，避免阻塞请求。"""
+    for sym in symbols:
+        try:
+            sync_single_stock(sym)
+        except Exception:
+            continue
+
+
 @app.post("/api/stocks")
-def api_add_stocks(req: AddStocksRequest) -> dict[str, Any]:
+def api_add_stocks(req: AddStocksRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
     tokens = [t.strip() for t in re.split(r"[\s,;，；]+", req.symbols_text) if t.strip()]
     added: list[str] = []
     invalid: list[str] = []
@@ -514,14 +539,15 @@ def api_add_stocks(req: AddStocksRequest) -> dict[str, Any]:
         except ValueError:
             invalid.append(tok)
 
-    synced: list[dict[str, Any]] = []
+    # 立即返回，抓取丢到后台队列：行情/财报/公告一次要好几秒，串行会让"保存"像卡死
     if req.sync_immediately and added:
-        for sym in added[:5]:
-            try:
-                synced.append(sync_single_stock(sym))
-            except Exception as e:
-                synced.append({"symbol": sym, "error": str(e)})
-    return {"added": added, "invalid": invalid, "synced": synced}
+        background_tasks.add_task(_sync_symbols_bg, added)
+    return {
+        "added": added,
+        "invalid": invalid,
+        "sync_started": bool(req.sync_immediately and added),
+        "message": f"已添加 {len(added)} 只" + ("，正在后台抓取数据（可继续操作，稍后刷新即可）" if req.sync_immediately and added else ""),
+    }
 
 
 @app.delete("/api/stocks/{symbol}")
@@ -534,9 +560,68 @@ def api_delete_stock(symbol: str) -> dict[str, Any]:
     return {"deleted": sym}
 
 
+@app.post("/api/sectors/preview")
+def api_sector_preview(req: SectorPreviewRequest) -> dict[str, Any]:
+    """输入关键词，先看看能选出哪几只，不落库。"""
+    result = screen_by_keyword(req.keyword, pick=req.pick)
+    return result
+
+
+@app.post("/api/sectors/auto")
+def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """一句话建赛道：关键词 -> 自动选股 -> 建赛道 -> 后台抓数据。"""
+    preview = screen_by_keyword(req.keyword, pick=req.pick)
+    if not preview.get("ok"):
+        raise HTTPException(status_code=400, detail=preview.get("message") or "没有找到合适的标的")
+
+    picked = preview["picked"]
+    if req.symbols:
+        wanted = {s.strip() for s in req.symbols if s.strip()}
+        chosen = [p for p in preview["candidates"] if p["symbol"] in wanted] or [
+            p for p in picked if p["symbol"] in wanted
+        ]
+    else:
+        chosen = picked
+
+    if not chosen:
+        raise HTTPException(status_code=400, detail="没有可添加的标的，请重新筛选")
+
+    name = (req.name or req.keyword).strip()
+    sector_id = make_sector_id(name)
+    template = req.template or preview.get("suggested_template") or infer_template(req.keyword)
+    if template not in ("manufacturing_pe_dcf", "cyclical_pb_roe", "growth_peg_ps"):
+        template = "manufacturing_pe_dcf"
+
+    upsert_sector(
+        sector_id=sector_id,
+        name=name,
+        valuation_template=template,
+        keywords=[req.keyword] + [i for i in preview.get("industries", []) if i != req.keyword],
+        description=f"由「{req.keyword}」自动筛选：{preview.get('message','')}",
+        is_preset=False,
+    )
+    for item in chosen:
+        upsert_stock(symbol=item["symbol"], name=item["name"], sector_id=sector_id, industry_sub=item.get("industry", ""))
+
+    if req.sync:
+        background_tasks.add_task(_sync_symbols_bg, [i["symbol"] for i in chosen])
+
+    return {
+        "sector_id": sector_id,
+        "name": name,
+        "template": template,
+        "added": [{"symbol": i["symbol"], "name": i["name"], "score": i["score"], "roe": i["roe"], "profit_yoy": i["profit_yoy"]} for i in chosen],
+        "sync_started": bool(req.sync),
+        "message": f"已新建赛道「{name}」，纳入 {len(chosen)} 只" + ("，正在后台抓取数据" if req.sync else ""),
+    }
+
+
 @app.post("/api/sectors")
 def api_create_sector(req: CreateSectorRequest) -> dict[str, Any]:
-    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", req.id.strip().lower())
+    raw_id = req.id.strip()
+    clean_id = re.sub(r"[^a-zA-Z0-9_-]", "_", raw_id.lower()) if raw_id else make_sector_id(req.name)
+    if len(clean_id) < 2:
+        clean_id = make_sector_id(req.name)
     upsert_sector(
         sector_id=clean_id,
         name=req.name.strip(),
@@ -545,7 +630,7 @@ def api_create_sector(req: CreateSectorRequest) -> dict[str, Any]:
         description=req.description.strip(),
         is_preset=False,
     )
-    return {"id": clean_id, "name": req.name.strip()}
+    return {"id": clean_id, "name": req.name.strip(), "message": "赛道已创建，现在可以往里添加股票了"}
 
 
 @app.get("/api/industries/baostock")

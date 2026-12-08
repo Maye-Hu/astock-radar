@@ -447,6 +447,8 @@ def list_stocks(sector_id: str | None = None, include_filtered: bool = False) ->
         d["time_horizons"] = bd.get("time_horizons") or {}
         d["time_plan"] = bd.get("time_plan") or {}
         d["regime_shift_note"] = bd.get("regime_shift_note", "")
+        d["raw_growth_pct"] = bd.get("raw_growth_pct")
+        d["growth_note"] = bd.get("growth_note", "")
         d["cycle"] = json.loads(d.pop("cycle_json") or "{}") or (bd.get("cycle") or {})
         out.append(d)
     return out
