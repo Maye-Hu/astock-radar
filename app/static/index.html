@@ -410,6 +410,30 @@
     .pbar-axis .pbar-track span:first-child { transform: none; }
     .pbar-axis .pbar-track span:last-child { transform: translateX(-100%); }
     .pbar-axis .pbar-trend, .pbar-axis .pbar-move, .pbar-axis .pbar-val { font-size: 10px; color: #94a3b8; font-weight: 400; }
+
+    .attr-row { display: flex; align-items: center; gap: 10px; height: 34px; border-bottom: 1px dashed var(--border); font-size: 12px; }
+    .attr-row:last-child { border-bottom: none; }
+    .attr-head { height: 24px; color: #94a3b8; font-size: 10px; border-bottom: 1px solid var(--border); }
+    .attr-name { flex: 0 0 158px; min-width: 0; }
+    .attr-nm { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .attr-sub { font-size: 10px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .attr-bars { flex: 1 1 auto; display: flex; gap: 12px; min-width: 0; }
+    .attr-bar { flex: 1 1 0; display: flex; align-items: center; gap: 5px; min-width: 0; }
+    .attr-lbl { flex: 0 0 24px; color: #94a3b8; font-size: 10px; }
+    .attr-rail { flex: 1 1 auto; height: 9px; position: relative; background: #f1f5f9; border-radius: 3px; }
+    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: #cbd5e1; }
+    .attr-fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; opacity: .85; }
+    .attr-fill.pos { left: 50%; background: var(--red); }
+    .attr-fill.neg { right: 50%; background: var(--green); }
+    .attr-val { flex: 0 0 46px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .attr-pe { flex: 0 0 62px; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .attr-tag { flex: 0 0 148px; text-align: right; font-size: 11px; }
+    .tone-good, .tone-buy { color: var(--green); }
+    .tone-rich, .tone-bad { color: var(--red); }
+    .tone-sector { color: #7c3aed; }
+    .tone-flat { color: var(--muted); }
+    .attr-foot { font-size: 11px; color: var(--muted); line-height: 1.7; padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 6px; }
+    .attr-foot b { color: var(--text); font-weight: 600; }
     .chg-scroll { max-height: 470px; overflow-y: auto; padding-right: 4px; }
 
     .split-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: #eef2f7; }
@@ -471,6 +495,14 @@
         <span class="th-sub">条越短越便宜 · 黑竖线为昨日位置 · 右侧绿=变便宜、红=变贵</span>
       </div>
       <div id="dailyBars" style="padding:10px 16px 16px;"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header">
+        <strong>这一月，估值为什么变了</strong>
+        <span class="th-sub">对数分解：PE 变化 = 股价推动 + 盈利推动（盈利增速取负号）+ 行业参照 · 红=推高估值，绿=压低估值</span>
+      </div>
+      <div id="dailyAttr" style="padding:10px 16px 16px;"></div>
     </div>
 
     <div class="card">
@@ -1622,18 +1654,74 @@
   async function loadDaily(force) {
     const sel = document.getElementById("dailyDate");
     const q = (sel && sel.value && !force) ? `?date=${encodeURIComponent(sel.value)}` : "";
-    let data, trend = null;
+    let data, trend = null, attr = null;
     try {
-      const [d1, t1] = await Promise.all([
+      const [d1, t1, a1] = await Promise.all([
         api(`/api/daily${q}`),
         api(`/api/daily/trend?days=30`).catch(() => null),
+        api(`/api/daily/attribution?days=30&limit=10`).catch(() => null),
       ]);
-      data = d1; trend = t1;
+      data = d1; trend = t1; attr = a1;
     } catch (e) {
       document.getElementById("dailyKpis").innerHTML = `<div class="empty-hint">读取失败：${e.message || e}</div>`;
       return;
     }
     renderDaily(data, trend);
+    renderDailyAttribution(attr);
+  }
+
+  function attrBar(label, val, maxAbs) {
+    if (val == null) {
+      return `<div class="attr-bar"><span class="attr-lbl">${label}</span><div class="attr-rail"></div><span class="attr-val">—</span></div>`;
+    }
+    const w = Math.max(1.2, Math.min(50, Math.abs(val) / maxAbs * 50));
+    const pos = val >= 0;
+    return `<div class="attr-bar"><span class="attr-lbl">${label}</span>
+      <div class="attr-rail"><div class="attr-fill ${pos ? "pos" : "neg"}" style="width:${w}%"></div></div>
+      <span class="attr-val" style="color:${pos ? "var(--red)" : "var(--green)"}">${val > 0 ? "+" : ""}${val.toFixed(1)}</span></div>`;
+  }
+
+  function renderDailyAttribution(a) {
+    const box = document.getElementById("dailyAttr");
+    if (!box) return;
+    if (!a || !a.rows || !a.rows.length) {
+      box.innerHTML = `<div class="empty-hint">${(a && a.message) || "暂无归因数据，需要至少两个交易日的快照。"}</div>`;
+      return;
+    }
+    const maxAbs = Math.max(1, ...a.rows.map(r => Math.max(
+      Math.abs(r.g_price || 0), Math.abs(r.g_eps || 0), Math.abs(r.g_sector || 0))));
+    const head = `<div class="attr-row attr-head">
+      <div class="attr-name">标的 · 分位变化</div>
+      <div class="attr-bars">
+        <div class="attr-bar"><span class="attr-lbl">股价</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-lbl">盈利</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-lbl">行业</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
+      </div>
+      <div class="attr-pe">PE 变化</div>
+      <div class="attr-tag">结论</div>
+    </div>`;
+    const rows = a.rows.map(r => {
+      const pctTxt = (r.pe_pct_then != null && r.pe_pct_now != null)
+        ? `${r.pe_pct_then.toFixed(0)}%→${r.pe_pct_now.toFixed(0)}%` : "—";
+      const peColor = r.g_pe <= 0 ? "var(--green)" : "var(--red)";
+      return `<div class="attr-row" title="${r.sector_name || ""}">
+        <div class="attr-name"><div class="attr-nm">${r.name}</div><div class="attr-sub">${r.symbol} · ${pctTxt}</div></div>
+        <div class="attr-bars">
+          ${attrBar("股价", r.g_price, maxAbs)}
+          ${attrBar("盈利", r.g_eps == null ? null : -r.g_eps, maxAbs)}
+          ${attrBar("行业", r.g_sector, maxAbs)}
+        </div>
+        <div class="attr-pe" style="color:${peColor}">${r.g_pe > 0 ? "+" : ""}${r.g_pe.toFixed(1)}</div>
+        <div class="attr-tag tone-${r.tone}">${r.verdict}</div>
+      </div>`;
+    }).join("");
+    const foot = `<div class="attr-foot">
+      读法：三根条都是「对市盈率的推动」（对数口径，股价推动 + 盈利推动 ≈ PE 变化）。
+      盈利条取负号——<b>盈利上修时向左（压低 PE）</b>，盈利下修时向右。
+      行业条是同赛道 PE 中位数的变化，用来区分「行业整体」和「个股自身」。
+      绿=压低估值，红=推高估值。
+    </div>`;
+    box.innerHTML = head + rows + foot;
   }
 
   function renderDaily(d, t) {
@@ -1813,17 +1901,25 @@
       const prevMark = (r.prev_pe_pct == null)
         ? ""
         : `<div class="pbar-prev" style="left:${Math.max(0, Math.min(100, r.prev_pe_pct))}%"></div>`;
-      let sparkSvg = "";
+      let sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16"></svg>`;
       if (tr && tr.spark && tr.spark.length > 1) {
         const vals = tr.spark.filter(v => v != null);
-        const seg = tr.spark.map((v, i) => {
-          if (v == null) return null;
-          return `${(i / span * 100).toFixed(2)},${(15 - Math.max(0, Math.min(100, v)) * 0.14).toFixed(2)}`;
-        }).filter(Boolean).join(" ");
-        if (seg && vals.length > 1) {
-          const up = (tr.d_pe_pct || 0);
-          const c = up <= -1 ? "#059669" : up >= 1 ? "#dc2626" : "#94a3b8";
-          sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16" preserveAspectRatio="none" title="${tr.pe_pct_then == null ? "" : tr.pe_pct_then.toFixed(1) + "% → "}${p.toFixed(1)}%"><polyline points="${seg}" style="stroke:${c}"></polyline></svg>`;
+        if (vals.length > 1) {
+          // 局部归一化：低分位票（0~5%）在绝对刻度下几乎是贴底的直线，
+          // 用自身的 min/max 撑开才能看出方向；振幅下限 0.5pp，避免把噪声放大。
+          const mn = Math.min(...vals);
+          const mx = Math.max(...vals);
+          const rng = Math.max(1.5, mx - mn);
+          const seg = tr.spark.map((v, i) => {
+            if (v == null) return null;
+            const norm = (v - mn) / rng;
+            return `${(i / span * 100).toFixed(2)},${(13 - norm * 10).toFixed(2)}`;
+          }).filter(Boolean).join(" ");
+          if (seg) {
+            const up = (tr.d_pe_pct || 0);
+            const c = up <= -1 ? "#059669" : up >= 1 ? "#dc2626" : "#94a3b8";
+            sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16" preserveAspectRatio="none" title="近一月相对走势：${tr.pe_pct_then == null ? "" : tr.pe_pct_then.toFixed(1) + "% → "}${p.toFixed(1)}%"><polyline points="${seg}" style="stroke:${c}"></polyline></svg>`;
+          }
         }
       }
       const sparkTip = (tr && tr.pe_pct_then != null)

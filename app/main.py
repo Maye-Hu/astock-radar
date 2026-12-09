@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import re
 import secrets
 import threading
@@ -688,6 +689,146 @@ def api_daily_trend(days: int = 30) -> dict[str, Any]:
             "pricier": sum(1 for r in rows if (r["d_pe_pct"] or 0) >= 1.0),
             "flat": sum(1 for r in rows if abs(r["d_pe_pct"] or 0) < 1.0),
         },
+    }
+
+
+@app.get("/api/daily/attribution")
+def api_daily_attribution(days: int = 30, limit: int = 12) -> dict[str, Any]:
+    """把一段时间的 PE 分位变化拆成「股价 / 盈利 / 行业」三份贡献。
+
+    口径（对数可加，无残差）：
+        ln(PE1/PE0) = ln(P1/P0) - ln(EPS1/EPS0)
+    其中 EPS 由 价格 ÷ PE 反推（快照里只存了 PE，没存 EPS）。
+    「行业」项取同赛道当日 PE 中位数的变化，作为参照系：个股 PE 变化减去行业项，
+    就是它相对同行的超额变化——行业整体杀估值 vs 个股被错杀，靠这一项区分。
+    """
+    span = max(2, min(int(days), 240))
+    cap = max(1, min(int(limit), 40))
+    dates = sorted(valuation_daily_dates(span))
+    if len(dates) < 2:
+        return {"rows": [], "dates": [], "message": "快照不足两日，无法做归因。"}
+    d0, d1 = dates[0], dates[-1]
+
+    with get_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT v.symbol, v.trade_date, v.price, v.pe_ttm, v.pe_pct,
+                   st.name, st.sector_id
+            FROM valuation_daily v
+            LEFT JOIN stocks st ON st.symbol = v.symbol
+            WHERE v.trade_date IN (?, ?)
+            """,
+            (d0, d1),
+        ).fetchall()
+        sector_names = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM sectors")}
+
+    book: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        item = book.setdefault(
+            r["symbol"],
+            {"symbol": r["symbol"], "name": r["name"], "sector_id": r["sector_id"], "pts": {}},
+        )
+        item["pts"][str(r["trade_date"])[:10]] = {
+            "price": r["price"],
+            "pe": r["pe_ttm"],
+            "pct": r["pe_pct"],
+        }
+
+    # 行业当日 PE 中位数（用快照里的 pe，避免再查一次日线）
+    med: dict[str, dict[str, float]] = {}
+    for item in book.values():
+        sid = item["sector_id"] or ""
+        for day, pt in item["pts"].items():
+            pe = pt.get("pe")
+            if pe and pe > 0:
+                med.setdefault(sid, {}).setdefault(day, []).append(pe)  # type: ignore[arg-type]
+    medians: dict[str, dict[str, float]] = {}
+    for sid, byday in med.items():
+        for day, vals in byday.items():
+            vals.sort()  # type: ignore[union-attr]
+            n = len(vals)  # type: ignore[arg-type]
+            medians.setdefault(sid, {})[day] = (
+                vals[n // 2] if n % 2 else (vals[n // 2 - 1] + vals[n // 2]) / 2  # type: ignore[index]
+            )
+
+    def lg(a: float, b: float) -> float | None:
+        if a is None or b is None or a <= 0 or b <= 0:
+            return None
+        return round(math.log(a / b) * 100, 2)
+
+    out: list[dict[str, Any]] = []
+    for item in book.values():
+        p0, p1 = item["pts"].get(d0), item["pts"].get(d1)
+        if not p0 or not p1:
+            continue
+        pe0, pe1 = p0.get("pe"), p1.get("pe")
+        pr0, pr1 = p0.get("price"), p1.get("price")
+        if not pe0 or not pe1 or pe0 <= 0 or pe1 <= 0 or not pr0 or not pr1:
+            continue
+        eps0, eps1 = pr0 / pe0, pr1 / pe1
+        g_price = lg(pr1, pr0)
+        g_eps = lg(eps1, eps0)
+        if g_price is None or g_eps is None:
+            continue
+        g_pe = round(g_price - g_eps, 2)
+
+        sid = item["sector_id"] or ""
+        m0 = medians.get(sid, {}).get(d0)
+        m1 = medians.get(sid, {}).get(d1)
+        g_sector = lg(m1, m0) if (m0 and m1) else None
+        g_idio = round(g_pe - g_sector, 2) if g_sector is not None else None
+
+        # 一句话结论：先看是谁把 PE 推下去的，方向要对
+        if g_pe <= -8:
+            if g_eps >= 10 and abs(g_eps) >= abs(g_price) * 0.6:
+                verdict, tone = "盈利上修压低了估值", "good"
+            elif g_price <= -12:
+                verdict, tone = "股价下跌杀出来便宜", "buy"
+            elif g_sector is not None and g_sector <= -8 and (g_idio is None or abs(g_idio) <= abs(g_sector) + 4):
+                verdict, tone = "行业整体在杀估值", "sector"
+            else:
+                verdict, tone = "缓慢变便宜", "flat"
+        elif g_pe >= 8:
+            if g_price >= 12 and abs(g_price) >= abs(g_eps) * 0.6:
+                verdict, tone = "股价上涨抬高了估值", "rich"
+            elif g_eps <= -10:
+                verdict, tone = "盈利下修，估值被动抬高", "bad"
+            elif g_sector is not None and g_sector >= 8 and (g_idio is None or abs(g_idio) <= abs(g_sector) + 4):
+                verdict, tone = "行业整体抬估值", "rich"
+            else:
+                verdict, tone = "缓慢变贵", "flat"
+        else:
+            verdict, tone = "估值基本没动", "flat"
+
+        out.append(
+            {
+                "symbol": item["symbol"],
+                "name": item["name"],
+                "sector_name": sector_names.get(sid, ""),
+                "g_price": g_price,
+                "g_eps": g_eps,
+                "g_pe": g_pe,
+                "g_sector": g_sector,
+                "g_idio": g_idio,
+                "pe_pct_then": p0.get("pct"),
+                "pe_pct_now": p1.get("pct"),
+                "d_pe_pct": (
+                    round((p1.get("pct") or 0) - (p0.get("pct") or 0), 2)
+                    if p0.get("pct") is not None and p1.get("pct") is not None
+                    else None
+                ),
+                "verdict": verdict,
+                "tone": tone,
+            }
+        )
+
+    out.sort(key=lambda r: -(abs(r["g_pe"]) if r["g_pe"] is not None else 0))
+    return {
+        "dates": [d0, d1],
+        "days": len(dates),
+        "rows": out[:cap],
+        "total": len(out),
+        "message": "" if out else "没有可归因的样本（PE 缺失或亏损股）。",
     }
 
 
