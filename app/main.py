@@ -330,6 +330,36 @@ def _today_str() -> str:
     return date.today().isoformat()
 
 
+_BACKFILL_LOCK = threading.Lock()
+_BACKFILL_STATE: dict[str, Any] = {"done": False, "running": False, "days": 30}
+
+
+def _ensure_daily_history(days: int = 30) -> None:
+    """线上首次访问时补一段历史快照（后台线程，只跑一次）。
+
+    Render 的库是独立的，新部署后 valuation_daily 只有当天一条，"近一月"就是空的。
+    这里按日线回填最近 N 个交易日；已经有两日以上就直接跳过，不打扰正常刷新。
+    """
+    if _BACKFILL_STATE["done"] or _BACKFILL_STATE["running"]:
+        return
+    if not _BACKFILL_LOCK.acquire(blocking=False):
+        return
+    try:
+        _BACKFILL_STATE["running"] = True
+        if len(valuation_daily_dates(2)) >= 2:
+            _BACKFILL_STATE["done"] = True
+            return
+        from app.backfill import backfill
+
+        backfill(days)
+        _BACKFILL_STATE["done"] = True
+    except Exception:  # noqa: BLE001 - 回填失败不影响今日视图
+        pass
+    finally:
+        _BACKFILL_STATE["running"] = False
+        _BACKFILL_LOCK.release()
+
+
 @app.get("/api/daily")
 def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, Any]:
     """今日估值快照 + 相对上一交易日的变化。
@@ -347,6 +377,9 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
         except Exception:  # noqa: BLE001 - 兜底失败就退回空态提示
             dates = []
     coverage = valuation_daily_coverage()
+    # 只有一条快照 → 说明是新库，后台补最近 30 个交易日的历史（不阻塞本次请求）
+    if len(valuation_daily_dates(2)) < 2:
+        threading.Thread(target=_ensure_daily_history, daemon=True).start()
     if not dates:
         return {
             "today": None,
@@ -555,6 +588,106 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
                 else ""
             )
         ),
+    }
+
+
+@app.get("/api/daily/trend")
+def api_daily_trend(days: int = 30) -> dict[str, Any]:
+    """近 N 个交易日的全池分位走势 + 每只票的分位轨迹（供 sparkline 与折线）。"""
+    span = max(2, min(int(days), 240))
+    with get_conn() as conn:
+        day_rows = conn.execute(
+            """
+            SELECT trade_date,
+                   AVG(pe_pct) AS avg_pct,
+                   COUNT(*) AS n,
+                   SUM(CASE WHEN status IN ('undervalued', 'long_dated') THEN 1 ELSE 0 END) AS cheap,
+                   SUM(CASE WHEN status = 'overvalued' THEN 1 ELSE 0 END) AS rich
+            FROM valuation_daily
+            WHERE pe_pct IS NOT NULL
+            GROUP BY trade_date
+            ORDER BY trade_date DESC
+            LIMIT ?
+            """,
+            (span,),
+        ).fetchall()
+        dates = sorted(str(r["trade_date"])[:10] for r in day_rows)
+        if not dates:
+            return {"dates": [], "avg_pe_pct": [], "cheap": [], "rich": [], "rows": []}
+
+        first, last = dates[0], dates[-1]
+        detail = conn.execute(
+            """
+            SELECT v.symbol, v.trade_date, v.pe_pct, st.name, st.sector_id
+            FROM valuation_daily v
+            LEFT JOIN stocks st ON st.symbol = v.symbol
+            WHERE v.trade_date BETWEEN ? AND ? AND v.pe_pct IS NOT NULL
+            ORDER BY v.symbol, v.trade_date
+            """,
+            (first, last),
+        ).fetchall()
+        sectors = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM sectors")}
+
+    by_day = {str(r["trade_date"])[:10]: r for r in day_rows}
+    avg_series = [
+        round(float(by_day[d]["avg_pct"]), 2) if d in by_day and by_day[d]["avg_pct"] is not None else None
+        for d in dates
+    ]
+    cheap_series = [int(by_day[d]["cheap"] or 0) if d in by_day else 0 for d in dates]
+    rich_series = [int(by_day[d]["rich"] or 0) if d in by_day else 0 for d in dates]
+
+    tracks: dict[str, dict[str, Any]] = {}
+    for r in detail:
+        t = tracks.setdefault(
+            r["symbol"],
+            {"symbol": r["symbol"], "name": r["name"], "sector_name": sectors.get(r["sector_id"], ""), "pts": {}},
+        )
+        t["pts"][str(r["trade_date"])[:10]] = float(r["pe_pct"]) if r["pe_pct"] is not None else None
+
+    rows = []
+    for t in tracks.values():
+        spark = [t["pts"].get(d) for d in dates]
+        known = [(d, v) for d, v in zip(dates, spark, strict=False) if v is not None]
+        if not known:
+            continue
+        d0, v0 = known[0]
+        d1, v1 = known[-1]
+        rows.append(
+            {
+                "symbol": t["symbol"],
+                "name": t["name"],
+                "sector_name": t["sector_name"],
+                "spark": [round(v, 2) if v is not None else None for v in spark],
+                "pe_pct_now": round(v1, 2),
+                "pe_pct_then": round(v0, 2),
+                "d_pe_pct": round(v1 - v0, 2),
+                "from_date": d0,
+                "to_date": d1,
+                "points": len(known),
+            }
+        )
+    rows.sort(key=lambda r: r["pe_pct_now"])
+    return {
+        "dates": dates,
+        "avg_pe_pct": avg_series,
+        "cheap": cheap_series,
+        "rich": rich_series,
+        "rows": rows,
+        "summary": {
+            "days": len(dates),
+            "first": dates[0],
+            "last": dates[-1],
+            "avg_first": avg_series[0],
+            "avg_last": avg_series[-1],
+            "avg_delta": (
+                round((avg_series[-1] or 0) - (avg_series[0] or 0), 2)
+                if avg_series[0] is not None and avg_series[-1] is not None
+                else None
+            ),
+            "cheaper": sum(1 for r in rows if (r["d_pe_pct"] or 0) <= -1.0),
+            "pricier": sum(1 for r in rows if (r["d_pe_pct"] or 0) >= 1.0),
+            "flat": sum(1 for r in rows if abs(r["d_pe_pct"] or 0) < 1.0),
+        },
     }
 
 

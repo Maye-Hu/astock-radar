@@ -397,12 +397,17 @@
     .pbar-track { position: relative; flex: 1; height: 13px; background: #eef2f7; border-radius: 7px; overflow: visible; }
     .pbar-fill { height: 100%; border-radius: 7px; transition: width .35s ease; }
     .pbar-prev { position: absolute; top: -3px; width: 2px; height: 19px; background: #0f172a; opacity: .55; border-radius: 1px; }
+    .pbar-spark { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+    .pbar-spark polyline { fill: none; stroke: rgba(15, 23, 42, .42); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+    .pbar-trend { flex: 0 0 58px; width: 58px; height: 16px; overflow: visible; }
+    .pbar-trend polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
     .pbar-val { width: 58px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .pbar-move { width: 62px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
     .pbar-scroll { max-height: 560px; overflow-y: auto; padding-right: 4px; }
     .pbar-axis { display: flex; gap: 10px; font-size: 10px; color: #94a3b8; margin: 0 0 4px; }
     .pbar-axis .ax-name { width: 88px; }
     .pbar-axis .ax-track { flex: 1; display: flex; justify-content: space-between; }
+    .pbar-axis .ax-trend { flex: 0 0 58px; width: 58px; text-align: center; }
     .pbar-axis .ax-val { width: 120px; }
     .chg-scroll { max-height: 470px; overflow-y: auto; padding-right: 4px; }
 
@@ -1616,17 +1621,21 @@
   async function loadDaily(force) {
     const sel = document.getElementById("dailyDate");
     const q = (sel && sel.value && !force) ? `?date=${encodeURIComponent(sel.value)}` : "";
-    let data;
+    let data, trend = null;
     try {
-      data = await api(`/api/daily${q}`);
+      const [d1, t1] = await Promise.all([
+        api(`/api/daily${q}`),
+        api(`/api/daily/trend?days=30`).catch(() => null),
+      ]);
+      data = d1; trend = t1;
     } catch (e) {
       document.getElementById("dailyKpis").innerHTML = `<div class="empty-hint">读取失败：${e.message || e}</div>`;
       return;
     }
-    renderDaily(data);
+    renderDaily(data, trend);
   }
 
-  function renderDaily(d) {
+  function renderDaily(d, t) {
     const s = d.summary || {};
     const sel = document.getElementById("dailyDate");
     const dates = d.dates || [];
@@ -1640,14 +1649,54 @@
       : "";
     document.getElementById("dailyNote").textContent = d.message || "";
 
-    document.getElementById("dailyKpis").innerHTML = [
-      gaugeCard(s),
-      statusCard(s),
-      changeCard(s, d),
-    ].join("");
+    const cards = [gaugeCard(s)];
+    if (t && (t.dates || []).length > 1) cards.push(trendCard(t));
+    cards.push(statusCard(s), changeCard(s, d));
+    document.getElementById("dailyKpis").innerHTML = cards.join("");
 
-    renderDailyBars(d);
+    renderDailyBars(d, t);
     renderDailyChanges(d);
+  }
+
+  function trendCard(t) {
+    const ys = (t.avg_pe_pct || []).map(v => (v == null ? null : v));
+    const pts = ys.map((v, i) => (v == null ? null : [i, v])).filter(Boolean);
+    const n = Math.max(1, ys.length - 1);
+    const W = 240, H = 78, PAD = 6;
+    const lo = Math.min(...pts.map(p => p[1]), 100), hi = Math.max(...pts.map(p => p[1]), 0);
+    const span = Math.max(4, hi - lo);
+    const y0 = Math.min(...pts.map(p => p[1])) - span * 0.15;
+    const y1 = Math.max(...pts.map(p => p[1])) + span * 0.15;
+    const fx = i => PAD + (i / n) * (W - PAD * 2);
+    const fy = v => H - PAD - ((v - y0) / Math.max(1e-6, y1 - y0)) * (H - PAD * 2);
+    const line = pts.map(p => `${fx(p[0]).toFixed(1)},${fy(p[1]).toFixed(1)}`).join(" ");
+    const last = pts.length ? pts[pts.length - 1][1] : null;
+    const first = pts.length ? pts[0][1] : null;
+    const delta = (first == null || last == null) ? null : last - first;
+    const color = last == null ? "#94a3b8" : DAILY_COLOR(last);
+    const sm = t.summary || {};
+    const deltaTxt = delta == null ? "—"
+      : (Math.abs(delta) < 0.5 ? "一个月整体几乎不动"
+        : (delta < 0 ? `一个月整体更便宜 ${Math.abs(delta).toFixed(1)}pp`
+          : `一个月整体更贵 ${delta.toFixed(1)}pp`));
+    const area = pts.length
+      ? `${fx(pts[0][0]).toFixed(1)},${H - PAD} ${line} ${fx(pts[pts.length - 1][0]).toFixed(1)},${H - PAD}`
+      : "";
+    return `<div class="daily-kpi">
+      <div class="dk-title">近一月走势 <span>${sm.first || ""} → ${sm.last || ""}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="86" preserveAspectRatio="none" role="img" aria-label="近一月全池平均估值分位走势">
+        <polygon points="${area}" fill="${color}" opacity="0.09"/>
+        <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+        ${pts.length ? `<circle cx="${fx(pts[pts.length - 1][0]).toFixed(1)}" cy="${fy(last).toFixed(1)}" r="3.2" fill="${color}"/>` : ""}
+      </svg>
+      <div class="split-legend" style="margin-top:2px">
+        <span><strong style="color:${color};font-size:14px">${last == null ? "—" : last.toFixed(1) + "%"}</strong></span>
+        <span style="color:var(--green)">变便宜 ${sm.cheaper || 0}</span>
+        <span style="color:var(--muted)">没动 ${sm.flat || 0}</span>
+        <span style="color:var(--red)">变贵 ${sm.pricier || 0}</span>
+      </div>
+      <div class="dk-sub">${deltaTxt}；${sm.days || 0} 个交易日。线=全池平均分位。分位跳变可能来自财报披露（EPS 口径切换），不全是股价。</div>
+    </div>`;
   }
 
   function gaugeCard(s) {
@@ -1725,27 +1774,32 @@
     </div>`;
   }
 
-  function renderDailyBars(d) {
+  function renderDailyBars(d, t) {
     const rows = (d.rows || []).filter(r => r.pe_pct != null);
     const box = document.getElementById("dailyBars");
     if (!rows.length) {
       box.innerHTML = `<div class="empty-hint">还没有分位数据，先到「个股雷达」点一次「重算估值」。</div>`;
       return;
     }
+    const tracks = {};
+    ((t && t.rows) || []).forEach(x => { tracks[x.symbol] = x; });
+    const span = Math.max(1, (((t && t.dates) || []).length) - 1);
     box.innerHTML = `<div class="pbar-axis">
         <div class="ax-name"></div>
         <div class="ax-track"><span>0% 便宜</span><span>25</span><span>50</span><span>75</span><span>贵 100%</span></div>
-        <div class="ax-val">较昨日</div>
+        <div class="ax-trend">近一月</div>
+        <div class="ax-val">变化</div>
       </div>
       <div class="pbar-scroll">` + rows.map(r => {
       const p = Math.max(0, Math.min(100, r.pe_pct));
       const color = DAILY_COLOR(p);
-      const mv = r.d_pe_pct;
+      const tr = tracks[r.symbol];
+      const mv = (tr && tr.d_pe_pct != null) ? tr.d_pe_pct : r.d_pe_pct;
       const mvFallback = r.d_margin_pct;
       let mvTxt, mvColor;
       if (mv != null) {
         mvTxt = `${mv > 0 ? "+" : ""}${mv.toFixed(1)}pp`;
-        mvColor = mv <= -0.5 ? "var(--green)" : mv >= 0.5 ? "var(--red)" : "var(--muted)";
+        mvColor = mv <= -1 ? "var(--green)" : mv >= 1 ? "var(--red)" : "var(--muted)";
       } else if (mvFallback != null) {
         mvTxt = `${mvFallback > 0 ? "+" : ""}${mvFallback.toFixed(1)}pp`;
         mvColor = mvFallback >= 0.5 ? "var(--green)" : mvFallback <= -0.5 ? "var(--red)" : "var(--muted)";
@@ -1755,12 +1809,28 @@
       const prevMark = (r.prev_pe_pct == null)
         ? ""
         : `<div class="pbar-prev" style="left:${Math.max(0, Math.min(100, r.prev_pe_pct))}%"></div>`;
-      return `<div class="pbar-row" title="${r.name} ${r.symbol} · ${r.sector_name} · 分位 ${p.toFixed(1)}% · 安全边际 ${r.margin_pct == null ? "—" : r.margin_pct.toFixed(1) + "%"}">
+      let sparkSvg = "";
+      if (tr && tr.spark && tr.spark.length > 1) {
+        const vals = tr.spark.filter(v => v != null);
+        const seg = tr.spark.map((v, i) => {
+          if (v == null) return null;
+          return `${(i / span * 100).toFixed(2)},${(15 - Math.max(0, Math.min(100, v)) * 0.14).toFixed(2)}`;
+        }).filter(Boolean).join(" ");
+        if (seg && vals.length > 1) {
+          const up = (tr.d_pe_pct || 0);
+          const c = up <= -1 ? "#059669" : up >= 1 ? "#dc2626" : "#94a3b8";
+          sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16" preserveAspectRatio="none" title="${tr.pe_pct_then == null ? "" : tr.pe_pct_then.toFixed(1) + "% → "}${p.toFixed(1)}%"><polyline points="${seg}" style="stroke:${c}"></polyline></svg>`;
+        }
+      }
+      const sparkTip = (tr && tr.pe_pct_then != null)
+        ? ` · 一月前 ${tr.pe_pct_then.toFixed(1)}%` : "";
+      return `<div class="pbar-row" title="${r.name} ${r.symbol} · ${r.sector_name} · 分位 ${p.toFixed(1)}%${sparkTip} · 安全边际 ${r.margin_pct == null ? "—" : r.margin_pct.toFixed(1) + "%"}">
         <div class="pbar-name">${r.name}<span class="pcode">${r.symbol}</span></div>
         <div class="pbar-track">
           <div class="pbar-fill" style="width:${Math.max(2, p)}%;background:${color}"></div>
           ${prevMark}
         </div>
+        ${sparkSvg}
         <div class="pbar-val" style="color:${color}">${p.toFixed(1)}%</div>
         <div class="pbar-move" style="color:${mvColor}">${mvTxt}</div>
       </div>`;
