@@ -11,7 +11,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -72,6 +72,14 @@ _SYNC_RUNNING = False
 async def lifespan(_: FastAPI):
     init_db()
     seed_presets_if_empty()
+    # 业绩报表快照预热：只读磁盘，缺了才联网补，全程后台线程，不拖慢启动
+    try:
+        from app.fetchers import report_snapshot
+
+        if not any(p.exists() for p in report_snapshot.candidate_paths()):
+            report_snapshot.refresh_async()
+    except Exception:
+        pass
     yield
 
 
@@ -85,7 +93,14 @@ _AUTH_PASS = CONFIG.web_auth_pass
 _AUTH_ON = bool(_AUTH_USER and _AUTH_PASS)
 _LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", ""}
 # 只读模式下仍放行的 POST：纯计算/只写缓存的只读动作
-_READONLY_POST_ALLOW = ("/simulate", "/explain/", "/api/settings/llm/test")
+# preview 只读快照、不落库，演示模式下也必须能用，否则"先看看能选出谁"会报 403
+_READONLY_POST_ALLOW = (
+    "/simulate",
+    "/explain/",
+    "/api/settings/llm/test",
+    "/api/sectors/preview",
+    "/api/sectors/auto",
+)
 
 
 @app.middleware("http")
@@ -567,16 +582,34 @@ def api_sector_preview(req: SectorPreviewRequest) -> dict[str, Any]:
     return result
 
 
-@app.post("/api/sectors/auto")
-def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
-    """一句话建赛道：关键词 -> 自动选股 -> 建赛道 -> 后台抓数据。"""
-    preview = screen_by_keyword(req.keyword, pick=req.pick)
+@app.get("/api/sectors/preview")
+def api_sector_preview_get(
+    keyword: str = Query(..., min_length=1, max_length=30),
+    pick: int = Query(default=6, ge=1, le=20),
+) -> dict[str, Any]:
+    """GET 版：浏览器直接开链接、或前端版本不一致时也能用，避免 405。"""
+    return screen_by_keyword(keyword, pick=pick)
+
+
+def _auto_build_sector(
+    keyword: str,
+    pick: int,
+    name: str,
+    template: str,
+    symbols: list[str],
+    sync: bool,
+    background_tasks: BackgroundTasks,
+) -> dict[str, Any]:
+    """关键词 -> 自动选股 -> 建赛道 -> 后台抓数据（POST / GET 两条入口共用）。"""
+    if CONFIG.readonly_mode:
+        sync = False  # 演示模式只建赛道不抓行情，避免免费容器被拖死
+    preview = screen_by_keyword(keyword, pick=pick)
     if not preview.get("ok"):
         raise HTTPException(status_code=400, detail=preview.get("message") or "没有找到合适的标的")
 
     picked = preview["picked"]
-    if req.symbols:
-        wanted = {s.strip() for s in req.symbols if s.strip()}
+    if symbols:
+        wanted = {s.strip() for s in symbols if s.strip()}
         chosen = [p for p in preview["candidates"] if p["symbol"] in wanted] or [
             p for p in picked if p["symbol"] in wanted
         ]
@@ -586,9 +619,9 @@ def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -
     if not chosen:
         raise HTTPException(status_code=400, detail="没有可添加的标的，请重新筛选")
 
-    name = (req.name or req.keyword).strip()
+    name = (name or keyword).strip()
     sector_id = make_sector_id(name)
-    template = req.template or preview.get("suggested_template") or infer_template(req.keyword)
+    template = template or preview.get("suggested_template") or infer_template(keyword)
     if template not in ("manufacturing_pe_dcf", "cyclical_pb_roe", "growth_peg_ps"):
         template = "manufacturing_pe_dcf"
 
@@ -596,14 +629,14 @@ def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -
         sector_id=sector_id,
         name=name,
         valuation_template=template,
-        keywords=[req.keyword] + [i for i in preview.get("industries", []) if i != req.keyword],
-        description=f"由「{req.keyword}」自动筛选：{preview.get('message','')}",
+        keywords=[keyword] + [i for i in preview.get("industries", []) if i != keyword],
+        description=f"由「{keyword}」自动筛选：{preview.get('message','')}",
         is_preset=False,
     )
     for item in chosen:
         upsert_stock(symbol=item["symbol"], name=item["name"], sector_id=sector_id, industry_sub=item.get("industry", ""))
 
-    if req.sync:
+    if sync:
         background_tasks.add_task(_sync_symbols_bg, [i["symbol"] for i in chosen])
 
     return {
@@ -611,9 +644,42 @@ def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -
         "name": name,
         "template": template,
         "added": [{"symbol": i["symbol"], "name": i["name"], "score": i["score"], "roe": i["roe"], "profit_yoy": i["profit_yoy"]} for i in chosen],
-        "sync_started": bool(req.sync),
-        "message": f"已新建赛道「{name}」，纳入 {len(chosen)} 只" + ("，正在后台抓取数据" if req.sync else ""),
+        "sync_started": bool(sync),
+        "message": f"已新建赛道「{name}」，纳入 {len(chosen)} 只" + ("，正在后台抓取数据" if sync else ""),
     }
+
+
+@app.post("/api/sectors/auto")
+def api_sector_auto(req: SectorAutoRequest, background_tasks: BackgroundTasks) -> dict[str, Any]:
+    """一句话建赛道：关键词 -> 自动选股 -> 建赛道 -> 后台抓数据。"""
+    return _auto_build_sector(
+        keyword=req.keyword,
+        pick=req.pick,
+        name=req.name,
+        template=req.template,
+        symbols=list(req.symbols),
+        sync=req.sync,
+        background_tasks=background_tasks,
+    )
+
+
+@app.get("/api/sectors/auto")
+def api_sector_auto_get(
+    background_tasks: BackgroundTasks,
+    keyword: str = Query(..., min_length=1, max_length=30),
+    pick: int = Query(default=6, ge=1, le=20),
+    sync: bool = Query(default=False),
+) -> dict[str, Any]:
+    """GET 版：直接开链接也能建赛道（默认不触发后台抓取）。"""
+    return _auto_build_sector(
+        keyword=keyword,
+        pick=pick,
+        name="",
+        template="",
+        symbols=[],
+        sync=sync,
+        background_tasks=background_tasks,
+    )
 
 
 @app.post("/api/sectors")

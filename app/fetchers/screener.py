@@ -29,6 +29,7 @@ W_SCALE = 8.0  # 营收规模（对数）权重：大公司业绩更可验证，
 _ALLOWED_PREFIX = ("60", "00", "30", "68")
 
 _CACHE_TTL = 1800  # 业绩报表全市场拉一次约 3~5 秒，缓存 30 分钟
+_SNAPSHOT_MAX_AGE = 18 * 3600  # 磁盘快照 18 小时内视为新鲜；超过则先返回旧的、后台再刷新
 _cache: dict[str, tuple[float, Any]] = {}
 _lock = threading.Lock()
 
@@ -106,15 +107,47 @@ def _fetch_report(period: str) -> Any:
     if df is None or df.empty:
         return None
     with _lock:
-        _cache[period] = (now, df)
+        _cache[period] = (now, df, period)
     return df
 
 
 def load_report(period: str | None = None) -> tuple[Any, str]:
-    """按回退顺序取一份可用报表，返回 (df, 实际报告期)。"""
-    for p in _period_fallbacks(period or latest_report_period()):
+    """取一份可用的业绩报表，返回 (df, 实际报告期)。
+
+    取值顺序（毫秒级优先，网络永远排最后）：
+    1. 进程内内存缓存（30 分钟）；
+    2. 磁盘快照 gzip JSON —— 云端容器里这是唯一快路径，随镜像分发；
+    3. 都没命中才联网拉，并顺手写快照。
+
+    快照过期不清空、只在后台刷新：东财抖动或云端限流时页面依然可用，
+    只是看到的是最近一次成功的数据，前端会标注报表期。
+    """
+    from app.fetchers import report_snapshot
+
+    want = period or latest_report_period()
+    now = time.time()
+
+    # 1) 内存
+    with _lock:
+        hit = _cache.get(want)
+        if hit and now - hit[0] < _CACHE_TTL:
+            return hit[1], hit[2] if len(hit) > 2 else want
+
+    # 2) 磁盘快照
+    snap_df, snap_period, snap_age = report_snapshot.load()
+    if snap_df is not None and (period is None or snap_period == period):
+        with _lock:
+            _cache[want] = (now, snap_df, snap_period)
+        if snap_age > _SNAPSHOT_MAX_AGE:
+            # 陈旧但可用：先给数据，后台悄悄换成新的
+            report_snapshot.refresh_async()
+        return snap_df, snap_period
+
+    # 3) 联网
+    for p in _period_fallbacks(want):
         df = _fetch_report(p)
         if df is not None:
+            report_snapshot.save(df, p)
             return df, p
     return None, ""
 
@@ -261,6 +294,10 @@ def _num(v: Any) -> float | None:
     except (TypeError, ValueError):
         return None
     return None if f != f else round(f, 2)
+
+
+# 公开别名：快照模块与脚本要用同一套报告期回退顺序
+period_fallbacks = _period_fallbacks
 
 
 def make_sector_id(keyword: str) -> str:

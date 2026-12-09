@@ -111,6 +111,18 @@ def main() -> int:
         seed = build_seed_db()
         if seed is not None:
             zf.write(seed, "seed/radar.db")
+
+        # 业绩报表快照：容器里第一次「关键词选股」直接读这个文件（毫秒级），
+        # 不再现拉全市场 5800+ 行（云端要 60 秒以上）
+        report_snap = ROOT / "seed" / "industry_report.json.gz"
+        if not report_snap.exists():
+            report_snap = ROOT / "data" / "industry_report.json.gz"
+        if report_snap.exists():
+            zf.write(report_snap, "seed/industry_report.json.gz")
+            print(f"     打包业绩快照 {report_snap.name} "
+                  f"({report_snap.stat().st_size / 1024:.0f} KB)")
+        else:
+            print("!! 未找到 industry_report.json.gz，容器首次选股会较慢")
         zf.writestr(
             ".gitignore",
             ".venv/\ndata/\nlogs/\n__pycache__/\n*.pyc\n.env\ntools/\ndocs/\n",

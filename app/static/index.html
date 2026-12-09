@@ -1362,12 +1362,17 @@
     const btn = document.getElementById("previewBtn");
     btn.disabled = true;
     btn.textContent = "筛选中…";
-    box.innerHTML = `<div class="pick-hint">正在读取全市场最新业绩报表，约 3~5 秒…</div>`;
+    box.innerHTML = `<div class="pick-hint">正在读取业绩报表快照…</div>`;
+    // 云端免费实例冷启动可能要 30~60 秒，这里给 75 秒上限，超时给出可操作的提示，
+    // 而不是让按钮一直转圈
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 75000);
     try {
       const pick = Number(document.getElementById("autoPick").value) || 6;
       const data = await api("/api/sectors/preview", {
         method: "POST",
         body: JSON.stringify({ keyword: kw, pick }),
+        signal: ctrl.signal,
       });
       autoPreview = data;
       if (!data.ok) {
@@ -1400,8 +1405,12 @@
         <div class="pick-hint muted">${more > 0 ? `另有 ${more} 只同行业合格标的未列出，取消勾选不想要的即可。` : "同行业合格标的已全部列出。"}</div>`;
       document.getElementById("autoSyncRow").style.display = "block";
     } catch (e) {
-      box.innerHTML = `<div class="pick-hint bad">筛选失败：${e.message}</div>`;
+      const aborted = e && (e.name === "AbortError" || /abort/i.test(e.message || ""));
+      box.innerHTML = aborted
+        ? `<div class="pick-hint bad">等了 75 秒还没返回。云端免费实例刚被唤醒时会慢，请再点一次「重新筛选」；本地版不受影响。</div>`
+        : `<div class="pick-hint bad">筛选失败：${e.message}</div>`;
     } finally {
+      clearTimeout(timer);
       btn.disabled = false;
       btn.textContent = "重新筛选";
     }
