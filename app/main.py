@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +39,16 @@ from app.db import (
     list_sectors,
     list_source_stats,
     list_stocks,
+    list_valuation_daily,
+    recent_closes,
+    seed_daily_from_latest,
+    latest_trade_date,
     set_setting,
     upsert_sector,
     upsert_stock,
+    valuation_daily_coverage,
+    valuation_daily_dates,
+    valuation_daily_series,
 )
 from app.engine.compare import build_sector_comparison
 from app.engine.conclusion import build_conclusion_card, context_from_bundle
@@ -273,6 +281,289 @@ def _cycle_label_cn(stage: str | None) -> str:
     from app.engine.cycle import STAGE_LABELS
 
     return STAGE_LABELS.get(stage or "", "周期中性")
+
+
+# --------------------------------------------------------------------------
+# 今日速览：今日快照 + 与上一交易日的差异（前端 "今日" 视图）
+# --------------------------------------------------------------------------
+_PE_PCT_EPS = 0.5      # 估值分位变化 >= 0.5 个百分点才算"动了"
+_MARGIN_EPS = 1.0      # 安全边际变化 >= 1 个百分点
+_PRICE_EPS_PCT = 0.5   # 股价变化 >= 0.5%
+
+
+def _fnum(v: Any) -> float | None:
+    try:
+        if v is None:
+            return None
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _delta(new: Any, old: Any) -> float | None:
+    a, b = _fnum(new), _fnum(old)
+    if a is None or b is None:
+        return None
+    return round(a - b, 2)
+
+
+def _movement_label(d_pe: float | None, d_margin: float | None = None) -> str:
+    """便宜 / 更贵：优先看估值分位变化；没有分位（合成对比）时退回看安全边际变化。
+    安全边际变大 = 现价离目标价更远 = 更便宜。"""
+    if d_pe is not None:
+        if d_pe <= -_PE_PCT_EPS:
+            return "更便宜"
+        if d_pe >= _PE_PCT_EPS:
+            return "更贵"
+        return "持平"
+    if d_margin is not None:
+        if d_margin >= 0.5:
+            return "更便宜"
+        if d_margin <= -0.5:
+            return "更贵"
+        return "持平"
+    return "无对比"
+
+
+def _today_str() -> str:
+    """今天的 ISO 日期（模块级，避免被 api_daily 的 date 参数遮蔽）。"""
+    return date.today().isoformat()
+
+
+@app.get("/api/daily")
+def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, Any]:
+    """今日估值快照 + 相对上一交易日的变化。
+
+    - date：看哪一天，缺省最新；compare：跟哪天比，缺省上一个有快照的交易日。
+    - 变化门槛：分位 0.5pp / 安全边际 1pp / 股价 0.5%，避免小数抖动刷屏。
+    """
+    dates = valuation_daily_dates(60)
+    if not dates:
+        # 新部署 / 首次访问：线上库没有历史快照，先用 valuations 的最新值兜一条当日快照，
+        # 否则页面永远是空的，第二天起才能积累出真实对比。
+        try:
+            seed_daily_from_latest(latest_trade_date(_today_str()))
+            dates = valuation_daily_dates(60)
+        except Exception:  # noqa: BLE001 - 兜底失败就退回空态提示
+            dates = []
+    coverage = valuation_daily_coverage()
+    if not dates:
+        return {
+            "today": None,
+            "prev": None,
+            "dates": [],
+            "rows": [],
+            "changes": [],
+            "summary": {"total": 0},
+            "coverage": coverage,
+            "message": "还没有每日快照。先在「个股雷达」里同步一次或点重算，今天就会落第一条。",
+        }
+
+    today = date if date in dates else dates[0]
+    prev = compare if (compare in dates and compare != today) else next(
+        (d for d in dates if d < today), None
+    )
+
+    today_map = list_valuation_daily(today)
+    prev_map = list_valuation_daily(prev) if prev else {}
+    # 还没有历史快照时（第一次用），用"昨收价"合成一份对比：
+    # 目标价与 EPS 假设不变，只把现价换成昨收价，口径与今天完全一致。
+    closes = recent_closes() if not prev_map else {}
+    synth_mode = not prev_map
+
+    stock_meta = {s["symbol"]: s for s in list_stocks(include_filtered=True)}
+    sector_meta = {s["id"]: s for s in list_sectors()}
+
+    rows: list[dict[str, Any]] = []
+    changes: list[dict[str, Any]] = []
+
+    for sym, cur in today_map.items():
+        meta = stock_meta.get(sym) or {}
+        old = prev_map.get(sym) or {}
+        prev_source = "snapshot" if old else ""
+
+        if not old and synth_mode:
+            cl = closes.get(sym) or {}
+            p_last, p_prev = cl.get("last"), cl.get("prev")
+            if p_last and p_prev and p_last > 0:
+                ratio = p_prev / p_last
+                neut = _fnum(cur.get("neut_price"))
+                cur_pe = _fnum(cur.get("pe_ttm"))
+                old = {
+                    "price": p_prev,
+                    "pe_ttm": round(cur_pe * ratio, 2) if cur_pe is not None else None,
+                    "pe_pct": None,          # 分位不做合成，避免假精度
+                    "margin_pct": (
+                        round((neut - p_prev) / neut * 100, 2) if neut and neut > 0 else None
+                    ),
+                    "status": None,
+                    "cons_price": cur.get("cons_price"),
+                    "neut_price": cur.get("neut_price"),
+                    "cycle_stage": cur.get("cycle_stage"),
+                }
+                prev_source = "synthetic"
+
+        sector = sector_meta.get(meta.get("sector_id") or "") or {}
+
+        d_pe = _delta(cur.get("pe_pct"), old.get("pe_pct"))
+        d_margin = _delta(cur.get("margin_pct"), old.get("margin_pct"))
+        d_price = _delta(cur.get("price"), old.get("price"))
+        d_cons = _delta(cur.get("cons_price"), old.get("cons_price"))
+        d_neut = _delta(cur.get("neut_price"), old.get("neut_price"))
+        cur_price = _fnum(cur.get("price"))
+        d_price_pct = (
+            round(d_price / cur_price * 100, 2)
+            if d_price is not None and cur_price
+            else None
+        )
+        status_changed = (
+            prev_source == "snapshot"
+            and old.get("status") != cur.get("status")
+        )
+
+        row = {
+            "symbol": sym,
+            "name": meta.get("name") or sym,
+            "sector_id": meta.get("sector_id") or "",
+            "sector_name": sector.get("name") or "",
+            "status": cur.get("status"),
+            "status_cn": STATUS_CN.get(cur.get("status") or "fair", ""),
+            "price": cur.get("price"),
+            "pe_ttm": cur.get("pe_ttm"),
+            "pb": cur.get("pb"),
+            "pe_pct": cur.get("pe_pct"),
+            "pb_pct": cur.get("pb_pct"),
+            "margin_pct": cur.get("margin_pct"),
+            "time_margin_pct": cur.get("time_margin_pct"),
+            "cons_price": cur.get("cons_price"),
+            "neut_price": cur.get("neut_price"),
+            "opt_price": cur.get("opt_price"),
+            "cycle_stage": cur.get("cycle_stage"),
+            "cycle_label": _cycle_label_cn(cur.get("cycle_stage")),
+            "has_prev": bool(prev_source),
+            "prev_source": prev_source,
+            "prev_price": old.get("price"),
+            "prev_pe_ttm": old.get("pe_ttm"),
+            "prev_pe_pct": old.get("pe_pct"),
+            "prev_margin_pct": old.get("margin_pct"),
+            "prev_status": old.get("status"),
+            "d_pe_pct": d_pe,
+            "d_margin_pct": d_margin,
+            "d_price_pct": d_price_pct,
+            "d_cons_pct": (
+                round(d_cons / _fnum(old.get("cons_price")) * 100, 2)
+                if d_cons is not None and _fnum(old.get("cons_price"))
+                else None
+            ),
+            "d_neut_pct": (
+                round(d_neut / _fnum(old.get("neut_price")) * 100, 2)
+                if d_neut is not None and _fnum(old.get("neut_price"))
+                else None
+            ),
+            "status_changed": status_changed,
+            "movement": _movement_label(d_pe, d_margin),
+        }
+        rows.append(row)
+
+        marks: list[dict[str, Any]] = []
+        if d_pe is not None and abs(d_pe) >= _PE_PCT_EPS:
+            marks.append({"field": "pe_pct", "label": "估值分位",
+                          "from": old.get("pe_pct"), "to": cur.get("pe_pct"), "delta": d_pe})
+        if d_margin is not None and abs(d_margin) >= _MARGIN_EPS:
+            marks.append({"field": "margin_pct", "label": "安全边际",
+                          "from": old.get("margin_pct"), "to": cur.get("margin_pct"), "delta": d_margin})
+        if status_changed:
+            marks.append({"field": "status", "label": "估值状态",
+                          "from": STATUS_CN.get(old.get("status") or "fair", old.get("status")),
+                          "to": STATUS_CN.get(cur.get("status") or "fair", cur.get("status")),
+                          "delta": None})
+        if d_price_pct is not None and abs(d_price_pct) >= _PRICE_EPS_PCT:
+            marks.append({"field": "price", "label": "股价",
+                          "from": old.get("price"), "to": cur.get("price"), "delta": d_price_pct})
+        if d_cons is not None and _fnum(old.get("cons_price")):
+            pct = d_cons / _fnum(old.get("cons_price")) * 100
+            if abs(pct) >= 0.5:
+                marks.append({"field": "cons_price", "label": "保守目标价",
+                              "from": old.get("cons_price"), "to": cur.get("cons_price"),
+                              "delta": round(pct, 2)})
+        if marks:
+            changes.append({
+                "symbol": sym,
+                "name": row["name"],
+                "sector_name": row["sector_name"],
+                "d_pe_pct": d_pe,
+                "movement": row["movement"],
+                "marks": marks,
+            })
+
+    # 便宜的前排；没有分位的排最后
+    rows.sort(key=lambda r: (r["pe_pct"] is None, r["pe_pct"] if r["pe_pct"] is not None else 999))
+    changes.sort(key=lambda c: -abs(c["d_pe_pct"]) if c["d_pe_pct"] is not None else 0)
+
+    def _cnt(items: list[dict], key: str, val: str) -> int:
+        return sum(1 for r in items if r.get(key) == val)
+
+    today_vals = [r for r in rows if r["pe_pct"] is not None]
+    prev_rows = [r for r in rows if r["has_prev"]]
+    avg_today = (
+        round(sum(r["pe_pct"] for r in today_vals) / len(today_vals), 1)
+        if today_vals else None
+    )
+    prev_vals = [r["prev_pe_pct"] for r in prev_rows if r["prev_pe_pct"] is not None]
+    avg_prev = round(sum(prev_vals) / len(prev_vals), 1) if prev_vals else None
+
+    cheaper = [r for r in rows if r["movement"] == "更便宜"]
+    pricier = [r for r in rows if r["movement"] == "更贵"]
+
+    summary = {
+        "total": len(rows),
+        "undervalued": _cnt(rows, "status", "undervalued"),
+        "long_dated": _cnt(rows, "status", "long_dated"),
+        "fair": _cnt(rows, "status", "fair"),
+        "overvalued": _cnt(rows, "status", "overvalued"),
+        "avg_pe_pct": avg_today,
+        "avg_pe_pct_prev": avg_prev,
+        "avg_pe_pct_delta": (
+            round(avg_today - avg_prev, 1)
+            if avg_today is not None and avg_prev is not None else None
+        ),
+        "cheaper_count": len(cheaper),
+        "pricier_count": len(pricier),
+        "unchanged_count": len(rows) - len(cheaper) - len(pricier),
+        "changed_count": len(changes),
+        "has_prev": any(r["has_prev"] for r in rows),
+        "prev_source": (
+            "snapshot" if prev_map else ("synthetic" if synth_mode and changes else "")
+        ),
+    }
+
+    return {
+        "today": today,
+        "prev": prev,
+        "dates": dates,
+        "rows": rows,
+        "changes": changes[:40],
+        "summary": summary,
+        "coverage": coverage,
+        "message": (
+            ""
+            if prev
+            else (
+                "今天刚落下第一条快照，这里用「昨日收盘价」重算了一份对比（分位不做合成）；"
+                "明天起会换成真实的历史快照，并显示分位变化。"
+                if synth_mode
+                else ""
+            )
+        ),
+    }
+
+
+@app.get("/api/daily/series/{symbol}")
+def api_daily_series(symbol: str, limit: int = 60) -> dict[str, Any]:
+    """单只股票的历史快照序列，供前端画分位趋势小图。"""
+    clean = normalize_symbol(symbol) or symbol
+    series = valuation_daily_series(clean, limit=max(2, min(int(limit), 240)))
+    return {"symbol": clean, "series": series, "count": len(series)}
 
 
 @app.get("/api/rank/top")

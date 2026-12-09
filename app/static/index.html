@@ -384,6 +384,43 @@
     .ex-act { display: grid; grid-template-columns: repeat(auto-fit,minmax(200px,1fr)); gap: 8px; margin-top: 10px; }
     .ex-act div { background: #fff; border: 1px solid var(--border); border-radius: 6px; padding: 7px 9px; font-size: 11.5px; line-height: 1.6; }
     .ex-act b { display: block; font-size: 10.5px; color: var(--muted); margin-bottom: 2px; font-weight: 700; }
+
+    /* ===== 今日速览 ===== */
+    .daily-kpi { background: #fff; border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; }
+    .daily-kpi .dk-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
+    .daily-kpi .dk-big { font-size: 26px; font-weight: 800; letter-spacing: -0.5px; }
+    .daily-kpi .dk-sub { font-size: 11.5px; color: var(--muted); margin-top: 6px; line-height: 1.6; }
+
+    .pbar-row { display: flex; align-items: center; gap: 10px; height: 25px; }
+    .pbar-name { width: 88px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #0f172a; }
+    .pbar-name .pcode { color: var(--muted); font-size: 10.5px; margin-left: 3px; }
+    .pbar-track { position: relative; flex: 1; height: 13px; background: #eef2f7; border-radius: 7px; overflow: visible; }
+    .pbar-fill { height: 100%; border-radius: 7px; transition: width .35s ease; }
+    .pbar-prev { position: absolute; top: -3px; width: 2px; height: 19px; background: #0f172a; opacity: .55; border-radius: 1px; }
+    .pbar-val { width: 58px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .pbar-move { width: 62px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
+    .pbar-scroll { max-height: 560px; overflow-y: auto; padding-right: 4px; }
+    .pbar-axis { display: flex; gap: 10px; font-size: 10px; color: #94a3b8; margin: 0 0 4px; }
+    .pbar-axis .ax-name { width: 88px; }
+    .pbar-axis .ax-track { flex: 1; display: flex; justify-content: space-between; }
+    .pbar-axis .ax-val { width: 120px; }
+    .chg-scroll { max-height: 470px; overflow-y: auto; padding-right: 4px; }
+
+    .split-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: #eef2f7; }
+    .split-bar div { display: flex; align-items: center; justify-content: center; font-size: 11px; color: #fff; font-weight: 700; min-width: 0; transition: width .35s ease; }
+    .split-legend { display: flex; gap: 14px; font-size: 11.5px; color: var(--muted); margin-top: 8px; flex-wrap: wrap; }
+    .split-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+
+    .chg-item { border-bottom: 1px solid #eef2f7; padding: 9px 0; display: flex; gap: 12px; align-items: flex-start; }
+    .chg-item:last-child { border-bottom: 0; }
+    .chg-who { width: 130px; flex-shrink: 0; }
+    .chg-who b { font-size: 12.5px; }
+    .chg-who span { display: block; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chg-marks { flex: 1; display: flex; flex-wrap: wrap; gap: 6px; }
+    .chg-tag { font-size: 11.5px; padding: 3px 8px; border-radius: 6px; background: #f8fafc; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
+    .chg-tag.up { background: var(--green-soft); border-color: #a7f3d0; color: #065f46; }
+    .chg-tag.down { background: var(--red-soft); border-color: #fecaca; color: #991b1b; }
+    .chg-tag.flat { color: var(--muted); }
   </style>
 </head>
 <body>
@@ -401,13 +438,45 @@
 </header>
 
 <nav class="view-nav">
-  <button class="on" data-view="radar" onclick="switchView('radar')">个股雷达</button>
+  <button class="on" data-view="daily" onclick="switchView('daily')">今日速览</button>
+  <button data-view="radar" onclick="switchView('radar')">个股雷达</button>
   <button data-view="compare" onclick="switchView('compare')">行业比较</button>
   <button data-view="portfolio" onclick="switchView('portfolio')">组合管理</button>
   <button data-view="risk" onclick="switchView('risk')">风险监测</button>
 </nav>
 <div class="container">
-  <div id="viewRadar" class="view on">
+  <div id="viewDaily" class="view on">
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header">
+        <div class="toolbar">
+          <strong>今日估值速览</strong>
+          <select id="dailyDate" onchange="loadDaily()" style="width:130px;"></select>
+          <span class="th-sub" id="dailyStamp"></span>
+        </div>
+        <button onclick="loadDaily(true)">刷新</button>
+      </div>
+      <div id="dailyNote" style="padding:0 16px 6px;font-size:12px;color:var(--muted);"></div>
+      <div id="dailyKpis" style="padding:8px 16px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;"></div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="card-header">
+        <strong>估值分位榜</strong>
+        <span class="th-sub">条越短越便宜 · 黑竖线为昨日位置 · 右侧绿=变便宜、红=变贵</span>
+      </div>
+      <div id="dailyBars" style="padding:10px 16px 16px;"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-header">
+        <strong>今天和昨天比，变了什么</strong>
+        <span class="th-sub" id="dailyChgCount"></span>
+      </div>
+      <div id="dailyChanges" style="padding:6px 16px 16px;"></div>
+    </div>
+  </div>
+
+  <div id="viewRadar" class="view">
   <div class="kpis">
     <div class="kpi"><div class="label">监控标的数量</div><div class="val" id="kpiActive">-</div><div class="hint" id="kpiFiltered">已过滤 - 只风险股</div></div>
     <div class="kpi"><div class="label">低估 / 具安全边际</div><div class="val" style="color:var(--green)" id="kpiUndervalued">-</div><div class="hint">中性安全边际 ≥ 15%</div></div>
@@ -1526,7 +1595,7 @@
 
 
   // ================= 视图切换 =================
-  const VIEW_IDS = { radar: "viewRadar", compare: "viewCompare", portfolio: "viewPortfolio", risk: "viewRisk" };
+  const VIEW_IDS = { daily: "viewDaily", radar: "viewRadar", compare: "viewCompare", portfolio: "viewPortfolio", risk: "viewRisk" };
   let currentView = "radar";
 
   function switchView(name) {
@@ -1536,8 +1605,203 @@
       if (el) el.classList.toggle("on", k === name);
     });
     document.querySelectorAll(".view-nav button").forEach(b => b.classList.toggle("on", b.dataset.view === name));
-    const loaders = { compare: loadCompare, portfolio: loadPortfolio, risk: loadRisk };
+    const loaders = { daily: loadDaily, compare: loadCompare, portfolio: loadPortfolio, risk: loadRisk };
     if (loaders[name]) loaders[name]();
+  }
+
+  // ================= 今日速览 =================
+  const DAILY_COLOR = pct => pct <= 20 ? "#059669" : pct <= 40 ? "#10b981" : pct <= 60 ? "#f59e0b" : pct <= 80 ? "#f97316" : "#dc2626";
+  const DAILY_COLOR_NAME = pct => pct <= 20 ? "很便宜" : pct <= 40 ? "偏便宜" : pct <= 60 ? "居中" : pct <= 80 ? "偏贵" : "很贵";
+
+  async function loadDaily(force) {
+    const sel = document.getElementById("dailyDate");
+    const q = (sel && sel.value && !force) ? `?date=${encodeURIComponent(sel.value)}` : "";
+    let data;
+    try {
+      data = await api(`/api/daily${q}`);
+    } catch (e) {
+      document.getElementById("dailyKpis").innerHTML = `<div class="empty-hint">读取失败：${e.message || e}</div>`;
+      return;
+    }
+    renderDaily(data);
+  }
+
+  function renderDaily(d) {
+    const s = d.summary || {};
+    const sel = document.getElementById("dailyDate");
+    const dates = d.dates || [];
+    sel.innerHTML = dates.length
+      ? dates.map(x => `<option value="${x}">${x}</option>`).join("")
+      : `<option value="">无快照</option>`;
+    if (d.today) sel.value = d.today;
+
+    document.getElementById("dailyStamp").textContent = d.today
+      ? `快照 ${d.today}${d.prev ? " · 对比 " + d.prev : (s.prev_source === "synthetic" ? " · 对比 昨收价" : "")}`
+      : "";
+    document.getElementById("dailyNote").textContent = d.message || "";
+
+    document.getElementById("dailyKpis").innerHTML = [
+      gaugeCard(s),
+      statusCard(s),
+      changeCard(s, d),
+    ].join("");
+
+    renderDailyBars(d);
+    renderDailyChanges(d);
+  }
+
+  function gaugeCard(s) {
+    const pct = s.avg_pe_pct;
+    const delta = s.avg_pe_pct_delta;
+    const p = (pct == null) ? 0 : Math.max(0, Math.min(100, pct));
+    const color = DAILY_COLOR(p);
+    const r = 62, cx = 78, cy = 70;
+    const ang = Math.PI * (1 - p / 100);
+    const px = cx + r * Math.cos(ang), py = cy - r * Math.sin(ang);
+    const arcLen = Math.PI * r;
+    const svg = `<svg viewBox="0 0 156 120" width="100%" height="112" role="img" aria-label="平均估值分位 ${p.toFixed(0)}%">
+      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="#eef2f7" stroke-width="13" stroke-linecap="round"/>
+      <path d="M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}" fill="none" stroke="${color}" stroke-width="13" stroke-linecap="round"
+            stroke-dasharray="${(p / 100 * arcLen).toFixed(1)} 999"/>
+      <line x1="${cx}" y1="${cy}" x2="${px.toFixed(1)}" y2="${py.toFixed(1)}" stroke="#0f172a" stroke-width="3" stroke-linecap="round"/>
+      <circle cx="${cx}" cy="${cy}" r="5" fill="#0f172a"/>
+      <text x="${cx}" y="${cy + 36}" text-anchor="middle" font-size="21" font-weight="800" fill="#0f172a">${pct == null ? "—" : p.toFixed(0) + "%"}</text>
+      <text x="${cx - r + 4}" y="${cy + 18}" text-anchor="middle" font-size="8.5" fill="#94a3b8">便宜</text>
+      <text x="${cx + r - 4}" y="${cy + 18}" text-anchor="middle" font-size="8.5" fill="#94a3b8">贵</text>
+    </svg>`;
+    const deltaTxt = delta == null
+      ? "分位历史从今天开始积累，明天起这里会显示全池整体变便宜还是变贵。"
+      : (Math.abs(delta) < 0.3
+        ? "与上一交易日基本持平"
+        : (delta < 0
+          ? `较昨日整体更便宜 ${Math.abs(delta).toFixed(1)} 个百分点`
+          : `较昨日整体更贵 ${delta.toFixed(1)} 个百分点`));
+    return `<div class="daily-kpi">
+      <div class="dk-title">全池平均估值分位 <span style="font-weight:700;color:${color}">${pct == null ? "" : DAILY_COLOR_NAME(p)}</span></div>
+      ${svg}
+      <div class="dk-sub">0% = 五年里最便宜，100% = 最贵。<br>${deltaTxt}</div>
+    </div>`;
+  }
+
+  function statusCard(s) {
+    const items = [
+      { k: "undervalued", label: "低估", color: "#059669" },
+      { k: "long_dated", label: "便宜但慢", color: "#d97706" },
+      { k: "fair", label: "合理", color: "#64748b" },
+      { k: "overvalued", label: "高估", color: "#dc2626" },
+    ];
+    const tot = Math.max(1, items.reduce((a, b) => a + (s[b.k] || 0), 0));
+    const bar = items.map(it => {
+      const n = s[it.k] || 0;
+      return n ? `<div style="width:${n / tot * 100}%;background:${it.color}" title="${it.label} ${n}">${n}</div>` : "";
+    }).join("");
+    const legend = items.map(it =>
+      `<span><i style="background:${it.color}"></i>${it.label} ${s[it.k] || 0}</span>`).join("");
+    return `<div class="daily-kpi">
+      <div class="dk-title">估值状态分布 <span>${s.total || 0} 只</span></div>
+      <div class="split-bar">${bar}</div>
+      <div class="split-legend">${legend}</div>
+      <div class="dk-sub">低估 = 中性安全边际 ≥ +15%；高估 = ≤ -15%。</div>
+    </div>`;
+  }
+
+  function changeCard(s, d) {
+    const c = s.cheaper_count || 0, p = s.pricier_count || 0, f = s.unchanged_count || 0;
+    const tot = Math.max(1, c + p + f);
+    const src = s.prev_source === "synthetic" ? "昨收价重算" : (d.prev ? d.prev + " 快照" : "");
+    return `<div class="daily-kpi">
+      <div class="dk-title">今天 vs 昨天 <span>${src}</span></div>
+      <div class="split-bar">
+        <div style="width:${c / tot * 100}%;background:#059669">${c || ""}</div>
+        <div style="width:${f / tot * 100}%;background:#cbd5e1;color:#475569">${f || ""}</div>
+        <div style="width:${p / tot * 100}%;background:#dc2626">${p || ""}</div>
+      </div>
+      <div class="split-legend">
+        <span><i style="background:#059669"></i>变便宜 ${c}</span>
+        <span><i style="background:#cbd5e1"></i>几乎没动 ${f}</span>
+        <span><i style="background:#dc2626"></i>变贵 ${p}</span>
+      </div>
+      <div class="dk-sub">按估值分位（无分位时按安全边际）变化判定，阈值 0.5pp / 0.5pp。</div>
+    </div>`;
+  }
+
+  function renderDailyBars(d) {
+    const rows = (d.rows || []).filter(r => r.pe_pct != null);
+    const box = document.getElementById("dailyBars");
+    if (!rows.length) {
+      box.innerHTML = `<div class="empty-hint">还没有分位数据，先到「个股雷达」点一次「重算估值」。</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="pbar-axis">
+        <div class="ax-name"></div>
+        <div class="ax-track"><span>0% 便宜</span><span>25</span><span>50</span><span>75</span><span>贵 100%</span></div>
+        <div class="ax-val">较昨日</div>
+      </div>
+      <div class="pbar-scroll">` + rows.map(r => {
+      const p = Math.max(0, Math.min(100, r.pe_pct));
+      const color = DAILY_COLOR(p);
+      const mv = r.d_pe_pct;
+      const mvFallback = r.d_margin_pct;
+      let mvTxt, mvColor;
+      if (mv != null) {
+        mvTxt = `${mv > 0 ? "+" : ""}${mv.toFixed(1)}pp`;
+        mvColor = mv <= -0.5 ? "var(--green)" : mv >= 0.5 ? "var(--red)" : "var(--muted)";
+      } else if (mvFallback != null) {
+        mvTxt = `${mvFallback > 0 ? "+" : ""}${mvFallback.toFixed(1)}pp`;
+        mvColor = mvFallback >= 0.5 ? "var(--green)" : mvFallback <= -0.5 ? "var(--red)" : "var(--muted)";
+      } else {
+        mvTxt = "—"; mvColor = "var(--muted)";
+      }
+      const prevMark = (r.prev_pe_pct == null)
+        ? ""
+        : `<div class="pbar-prev" style="left:${Math.max(0, Math.min(100, r.prev_pe_pct))}%"></div>`;
+      return `<div class="pbar-row" title="${r.name} ${r.symbol} · ${r.sector_name} · 分位 ${p.toFixed(1)}% · 安全边际 ${r.margin_pct == null ? "—" : r.margin_pct.toFixed(1) + "%"}">
+        <div class="pbar-name">${r.name}<span class="pcode">${r.symbol}</span></div>
+        <div class="pbar-track">
+          <div class="pbar-fill" style="width:${Math.max(2, p)}%;background:${color}"></div>
+          ${prevMark}
+        </div>
+        <div class="pbar-val" style="color:${color}">${p.toFixed(1)}%</div>
+        <div class="pbar-move" style="color:${mvColor}">${mvTxt}</div>
+      </div>`;
+    }).join("") + `</div>`;
+  }
+
+  function _chgClass(m) {
+    if (m.field === "status") return "flat";
+    const d = m.delta;
+    if (d == null) return "flat";
+    if (m.field === "margin_pct" || m.field === "cons_price") return d > 0 ? "up" : "down";
+    return d < 0 ? "up" : "down";
+  }
+
+  function _chgText(m) {
+    const f = v => (v == null ? "—" : (typeof v === "number" ? v.toFixed(2) : v));
+    if (m.field === "status") return `状态 ${m.from} → ${m.to}`;
+    if (m.field === "pe_pct") return `分位 ${f(m.from)}% → ${f(m.to)}%`;
+    if (m.field === "margin_pct") return `安全边际 ${f(m.from)}% → ${f(m.to)}%`;
+    if (m.field === "price") return `股价 ${f(m.from)} → ${f(m.to)}`;
+    if (m.field === "cons_price") return `保守价 ${f(m.from)} → ${f(m.to)}`;
+    return `${m.label} ${f(m.from)} → ${f(m.to)}`;
+  }
+
+  function renderDailyChanges(d) {
+    const list = d.changes || [];
+    const head = document.getElementById("dailyChgCount");
+    if (head) head.textContent = list.length ? `${list.length} 只有变化` : "";
+    const box = document.getElementById("dailyChanges");
+    if (!list.length) {
+      box.innerHTML = `<div class="empty-hint">与上一交易日相比，估值分位、安全边际、状态和目标价都没有越过显示阈值——这本身是个信息：今天没有新事件推动重估。</div>`;
+      return;
+    }
+    box.innerHTML = `<div class="chg-scroll">` + list.map(c => {
+      const tags = (c.marks || []).map(m =>
+        `<span class="chg-tag ${_chgClass(m)}">${_chgText(m)}</span>`).join("");
+      return `<div class="chg-item">
+        <div class="chg-who"><b>${c.name}</b><span>${c.symbol} · ${c.sector_name || ""}</span></div>
+        <div class="chg-marks">${tags}</div>
+      </div>`;
+    }).join("") + `</div>`;
   }
 
   // ================= 行业比较 =================
@@ -1767,6 +2031,7 @@
   (async function init() {
     await loadOverview();
     await loadStocks();
+    await loadDaily();
   })();
 </script>
 </body>

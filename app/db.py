@@ -212,6 +212,32 @@ def init_db() -> None:
                 FOREIGN KEY (symbol) REFERENCES stocks(symbol) ON DELETE CASCADE
             );
 
+            -- 每日估值快照：valuations 只有"最新一版"，本表按交易日留痕，
+            -- 用于「今天 vs 昨天」的变化对比与分位趋势线（同一交易日重复计算只覆盖，不新增）
+            CREATE TABLE IF NOT EXISTS valuation_daily (
+                symbol TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                price REAL,
+                pe_ttm REAL,
+                pb REAL,
+                pe_pct REAL,
+                pb_pct REAL,
+                margin_pct REAL,
+                time_margin_pct REAL,
+                status TEXT NOT NULL DEFAULT 'fair',
+                confidence REAL NOT NULL DEFAULT 0,
+                cons_price REAL,
+                neut_price REAL,
+                opt_price REAL,
+                cycle_stage TEXT NOT NULL DEFAULT 'neutral',
+                rank_score REAL,
+                PRIMARY KEY (symbol, trade_date)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_valuation_daily_date
+                ON valuation_daily(trade_date DESC);
+
             CREATE TABLE IF NOT EXISTS sync_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 started_at TEXT NOT NULL,
@@ -641,3 +667,171 @@ def get_portfolio_cash() -> float:
 
 def set_portfolio_cash(amount: float) -> None:
     set_setting("portfolio_cash", f"{float(amount):.2f}")
+
+
+# --------------------------------------------------------------------------
+# 每日估值快照（今日 / 昨日对比、分位趋势）
+# --------------------------------------------------------------------------
+def save_valuation_daily(val: dict[str, Any], trade_date: str, rank_score: float | None = None) -> None:
+    """把一次估值结果按交易日落一条；同一交易日重复计算则覆盖当天值。"""
+    with get_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO valuation_daily (
+                symbol, trade_date, created_at, price, pe_ttm, pb,
+                pe_pct, pb_pct, margin_pct, time_margin_pct, status, confidence,
+                cons_price, neut_price, opt_price, cycle_stage, rank_score
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(symbol, trade_date) DO UPDATE SET
+                created_at = excluded.created_at,
+                price = excluded.price,
+                pe_ttm = excluded.pe_ttm,
+                pb = excluded.pb,
+                pe_pct = excluded.pe_pct,
+                pb_pct = excluded.pb_pct,
+                margin_pct = excluded.margin_pct,
+                time_margin_pct = excluded.time_margin_pct,
+                status = excluded.status,
+                confidence = excluded.confidence,
+                cons_price = excluded.cons_price,
+                neut_price = excluded.neut_price,
+                opt_price = excluded.opt_price,
+                cycle_stage = excluded.cycle_stage,
+                rank_score = excluded.rank_score
+            """,
+            (
+                val.get("symbol"),
+                trade_date,
+                now_iso(),
+                val.get("current_price"),
+                val.get("pe_ttm"),
+                val.get("pb"),
+                val.get("pe_percentile_5y"),
+                val.get("pb_percentile_5y"),
+                val.get("margin_of_safety_pct"),
+                val.get("time_adjusted_margin_pct"),
+                val.get("valuation_status") or "fair",
+                float(val.get("confidence_level") or 0.0)
+                if isinstance(val.get("confidence_level"), (int, float))
+                else 0.0,
+                val.get("conservative_price"),
+                val.get("neutral_price"),
+                val.get("optimistic_price"),
+                val.get("cycle_stage") or "neutral",
+                rank_score,
+            ),
+        )
+
+
+def list_valuation_daily(trade_date: str) -> dict[str, dict[str, Any]]:
+    """某交易日全部个股快照，按 symbol 索引。"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM valuation_daily WHERE trade_date = ?",
+            (trade_date,),
+        ).fetchall()
+    return {r["symbol"]: dict(r) for r in rows}
+
+
+def valuation_daily_dates(limit: int = 30) -> list[str]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT trade_date FROM valuation_daily ORDER BY trade_date DESC LIMIT ?",
+            (int(limit),),
+        ).fetchall()
+    return [r["trade_date"] for r in rows]
+
+
+def valuation_daily_series(symbol: str, limit: int = 60) -> list[dict[str, Any]]:
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT trade_date, price, pe_ttm, pe_pct, margin_pct, status "
+            "FROM valuation_daily WHERE symbol = ? ORDER BY trade_date DESC LIMIT ?",
+            (symbol, int(limit)),
+        ).fetchall()
+    return [dict(r) for r in reversed(rows)]
+
+
+def recent_closes() -> dict[str, dict[str, float]]:
+    """每只票最近两根 K 线的收盘价：{symbol: {"last": x, "prev": y}}。
+
+    用于在还没有历史快照时，用"昨收价"合成一份对比（口径与今日完全一致，
+    只是把价格换成昨天收盘价，目标价与 EPS 假设保持不变）。
+    """
+    sql = """
+        WITH ranked AS (
+            SELECT symbol, trade_date, close,
+                   ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY trade_date DESC) AS rn
+            FROM daily_bars
+        )
+        SELECT symbol,
+               MAX(CASE WHEN rn = 1 THEN close END) AS last_close,
+               MAX(CASE WHEN rn = 2 THEN close END) AS prev_close
+        FROM ranked
+        WHERE rn <= 2
+        GROUP BY symbol
+    """
+    with get_conn() as conn:
+        rows = conn.execute(sql).fetchall()
+    out: dict[str, dict[str, float]] = {}
+    for r in rows:
+        out[r["symbol"]] = {
+            "last": float(r["last_close"]) if r["last_close"] is not None else None,
+            "prev": float(r["prev_close"]) if r["prev_close"] is not None else None,
+        }
+    return out
+
+
+def seed_daily_from_latest(trade_date: str) -> int:
+    """把 valuations 里的最新一版落成某交易日的快照（首次使用 / 新部署时用）。
+
+    只复制、不重算：目标是让「今日速览」一打开就有内容，第二天起自然积累出
+    真实的昨日对比。
+    """
+    sql = """
+        INSERT INTO valuation_daily (
+            symbol, trade_date, created_at, price, pe_ttm, pb,
+            pe_pct, pb_pct, margin_pct, time_margin_pct, status, confidence,
+            cons_price, neut_price, opt_price, cycle_stage, rank_score
+        )
+        SELECT symbol, ?, ?,
+               current_price, pe_ttm, pb,
+               pe_percentile_5y, pb_percentile_5y, margin_of_safety_pct, time_adjusted_margin_pct,
+               COALESCE(NULLIF(valuation_status, ''), 'fair'), 0,
+               conservative_price, neutral_price, optimistic_price,
+               COALESCE(NULLIF(cycle_stage, ''), 'neutral'), NULL
+        FROM valuations
+        WHERE symbol IS NOT NULL
+        ON CONFLICT(symbol, trade_date) DO NOTHING
+    """
+    with get_conn() as conn:
+        cur = conn.execute(sql, (trade_date, now_iso()))
+        return cur.rowcount or 0
+
+
+def latest_trade_date(fallback: str = "") -> str:
+    """全库最新行情日（没有行情数据时返回 fallback）。"""
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT MAX(trade_date) AS d FROM daily_bars").fetchone()
+        if row and row["d"]:
+            return str(row["d"])[:10]
+    except Exception:  # noqa: BLE001
+        pass
+    return fallback
+
+
+def valuation_daily_coverage() -> dict[str, Any]:
+    """快照覆盖情况：多少天、最早/最新日期、每个交易日的股票数。"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT trade_date, COUNT(*) AS n FROM valuation_daily GROUP BY trade_date "
+            "ORDER BY trade_date DESC LIMIT 60"
+        ).fetchall()
+    days = [dict(r) for r in rows]
+    return {
+        "day_count": len(days),
+        "latest": days[0]["trade_date"] if days else "",
+        "earliest": days[-1]["trade_date"] if days else "",
+        "days": days,
+    }

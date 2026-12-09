@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import date
 from typing import Any
 
 from app.ai.analyzer import (
@@ -20,6 +21,7 @@ from app.db import (
     list_sectors,
     now_iso,
     save_sector_cycles,
+    save_valuation_daily,
 )
 from app.engine.anti_hype import check_entry_eligibility
 from app.engine.cycle import SectorRegime, build_sector_regimes
@@ -69,7 +71,31 @@ def _load_financials(symbol: str, limit: int | None = None) -> list[dict[str, An
     return [dict(r) for r in rows]
 
 
-def _save_valuation(val: dict[str, Any]) -> None:
+_LATEST_TRADE_DATE: dict[str, str] = {}
+
+
+def _snapshot_date(bars: list[dict[str, Any]] | None = None) -> str:
+    """快照归属交易日 = 全库最新行情日。
+
+    必须用"全市场最近交易日"而不是每只票自己最后一根 K 线：否则数据滞后或
+    新加入的票会被算成另一个日期，同一天被劈成两半，昨日对比就失效了。
+    周末/非交易日自然复用上一个交易日，重复计算只覆盖当天那一行。
+    """
+    today = date.today().isoformat()
+    if _LATEST_TRADE_DATE.get("day") == today:
+        return _LATEST_TRADE_DATE["value"]
+    try:
+        with get_conn() as conn:
+            row = conn.execute("SELECT MAX(trade_date) AS d FROM daily_bars").fetchone()
+        value = str(row["d"])[:10] if row and row["d"] else today
+    except Exception:  # noqa: BLE001
+        value = today
+    _LATEST_TRADE_DATE["day"] = today
+    _LATEST_TRADE_DATE["value"] = value
+    return value
+
+
+def _save_valuation(val: dict[str, Any], bars: list[dict[str, Any]] | None = None) -> None:
     with get_conn() as conn:
         conn.execute(
             """
@@ -150,6 +176,11 @@ def _save_valuation(val: dict[str, Any]) -> None:
                 1 if val.get("peak_earnings_low_pe") else 0,
             ),
         )
+    # 每日留痕：valuations 只保留最新版，历史对比靠这张表
+    try:
+        save_valuation_daily(val, _snapshot_date(bars))
+    except Exception:  # noqa: BLE001 - 快照失败不应打断估值主流程
+        pass
 
 
 def recompute_sector_valuations(sector_id: str | None = None) -> int:
@@ -235,7 +266,7 @@ def recompute_sector_valuations(sector_id: str | None = None) -> int:
             sector_regime=regimes.get(st["sector_id"]),
             hurdle_rate_pct=CONFIG.hurdle_rate_pct,
         )
-        _save_valuation(val)
+        _save_valuation(val, bars)
         computed += 1
     return computed
 
