@@ -404,11 +404,12 @@
     .pbar-val { width: 58px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
     .pbar-move { width: 62px; text-align: right; font-size: 11px; font-variant-numeric: tabular-nums; }
     .pbar-scroll { max-height: 560px; overflow-y: auto; padding-right: 4px; }
-    .pbar-axis { display: flex; gap: 10px; font-size: 10px; color: #94a3b8; margin: 0 0 4px; }
-    .pbar-axis .ax-name { width: 88px; }
-    .pbar-axis .ax-track { flex: 1; display: flex; justify-content: space-between; }
-    .pbar-axis .ax-trend { flex: 0 0 58px; width: 58px; text-align: center; }
-    .pbar-axis .ax-val { width: 120px; }
+    .pbar-axis { font-size: 10px; color: #94a3b8; }
+    .pbar-axis.pbar-row { height: 16px; }
+    .pbar-axis .pbar-track span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; font-size: 10px; color: #94a3b8; }
+    .pbar-axis .pbar-track span:first-child { transform: none; }
+    .pbar-axis .pbar-track span:last-child { transform: translateX(-100%); }
+    .pbar-axis .pbar-trend, .pbar-axis .pbar-move, .pbar-axis .pbar-val { font-size: 10px; color: #94a3b8; font-weight: 400; }
     .chg-scroll { max-height: 470px; overflow-y: auto; padding-right: 4px; }
 
     .split-bar { display: flex; height: 26px; border-radius: 8px; overflow: hidden; background: #eef2f7; }
@@ -1784,11 +1785,14 @@
     const tracks = {};
     ((t && t.rows) || []).forEach(x => { tracks[x.symbol] = x; });
     const span = Math.max(1, (((t && t.dates) || []).length) - 1);
-    box.innerHTML = `<div class="pbar-axis">
-        <div class="ax-name"></div>
-        <div class="ax-track"><span>0% 便宜</span><span>25</span><span>50</span><span>75</span><span>贵 100%</span></div>
-        <div class="ax-trend">近一月</div>
-        <div class="ax-val">变化</div>
+    box.innerHTML = `<div class="pbar-row pbar-axis">
+        <div class="pbar-name"></div>
+        <div class="pbar-track" style="background:none">
+          <span style="left:0">0% 便宜</span><span style="left:25%">25</span><span style="left:50%">50</span><span style="left:75%">75</span><span style="left:100%">贵 100%</span>
+        </div>
+        <div class="pbar-trend" style="text-align:center">近一月</div>
+        <div class="pbar-val"></div>
+        <div class="pbar-move">变化</div>
       </div>
       <div class="pbar-scroll">` + rows.map(r => {
       const p = Math.max(0, Math.min(100, r.pe_pct));
