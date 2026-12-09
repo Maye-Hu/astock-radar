@@ -39,10 +39,20 @@ _refreshing = False
 
 
 def candidate_paths() -> list[Path]:
-    """快照的查找顺序：运行时数据目录 -> 仓库 seed 目录（随镜像分发）。"""
+    """快照的查找顺序：运行时数据目录 -> 系统临时目录 -> 仓库 seed 目录（随镜像分发）。
+
+    容器里 `/app/data` 有时不可写（非 root 用户 + 只读挂载），
+    刷新就会退到 /tmp 落盘，仍能撑到下一次重启。
+    """
+    import tempfile
+
     from app.config import BASE_DIR, DATA_DIR
 
-    return [DATA_DIR / SNAPSHOT_NAME, BASE_DIR / "seed" / SNAPSHOT_NAME]
+    return [
+        DATA_DIR / SNAPSHOT_NAME,
+        Path(tempfile.gettempdir()) / f"astock_{SNAPSHOT_NAME}",
+        BASE_DIR / "seed" / SNAPSHOT_NAME,
+    ]
 
 
 def _shrink(df: Any) -> list[dict[str, Any]]:
@@ -77,18 +87,21 @@ def save(df: Any, period: str, path: Path | None = None) -> Path | None:
     rows = _shrink(df)
     if not rows:
         return None
-    target = path or candidate_paths()[0]
     payload = {"period": period, "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows}
-    try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        tmp = target.with_suffix(target.suffix + ".tmp")
-        with gzip.open(tmp, "wb", compresslevel=6) as f:
-            f.write(raw)
-        tmp.replace(target)
-        return target
-    except Exception:
-        return None
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    # 默认落到第一个「写得进去」的位置：data/ 不可写时退到系统临时目录
+    targets = [path] if path is not None else candidate_paths()[:-1]
+    for target in targets:
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix(target.suffix + ".tmp")
+            with gzip.open(tmp, "wb", compresslevel=6) as f:
+                f.write(raw)
+            tmp.replace(target)
+            return target
+        except Exception:
+            continue
+    return None
 
 
 def load() -> tuple[Any, str, float]:

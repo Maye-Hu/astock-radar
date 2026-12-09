@@ -196,6 +196,11 @@ def main() -> int:
     # wincred 会把凭据存进 Windows 凭据管理器，第二次开始无需再输入
     code = run(["git", "-c", "credential.helper=wincred", "push", "origin", "main"], cwd=DEPLOY)
     if code != 0:
+        # 本机 schannel 偶尔整体失效（git/curl 都报 SEC_E_NO_CREDENTIALS），
+        # 这时 git 传输协议走不通，改用 REST API 直接提交同样的文件内容
+        info("git push 失败，改用 GitHub API 推送（绕开本机 schannel）...")
+        code = run([sys.executable, str(ROOT / "scripts" / "push_via_github_api.py"), str(DEPLOY)])
+    if code != 0:
         bad("推送失败。按提示处理：")
         bad("  - 提示 could not read Username / No such device：请改用 scripts\\push_once.bat 手动输入一次")
         bad("  - 提示 Authentication failed：GitHub 不收登录密码，密码处要粘贴 Personal Access Token")
