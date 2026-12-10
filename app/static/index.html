@@ -408,9 +408,17 @@
     .pchart-svg { display: block; cursor: zoom-in; }
     .range-tabs { display: flex; gap: 4px; }
     .range-tabs button { border: 1px solid var(--border); background: #fff; color: var(--muted);
+      white-space: nowrap; flex: 0 0 auto;
       font-size: 12px; padding: 3px 10px; border-radius: 7px; cursor: pointer; transition: all .15s; }
     .range-tabs button:hover { color: var(--primary); border-color: #c7d7f7; }
     .range-tabs button.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+    /* 统一刻度开关：打开后所有区间共用「近一年」纵轴，波动幅度可横向比较 */
+    .uswitch { margin-left: 10px; padding: 3px 9px; font-size: 11px; border-radius: 6px;
+      border: 1px dashed #cbd5e1; background: #f8fafc; color: #64748b; cursor: pointer; }
+    .uswitch:hover { border-color: #94a3b8; color: #334155; }
+    .uswitch.on { background: #eef2ff; border: 1px solid #6366f1; color: #4338ca; font-weight: 600; }
+    .chart-meta { font-size: 12px; color: #64748b; line-height: 1.7; margin: 2px 2px 8px; }
+    .chart-meta b { color: #1e293b; font-weight: 600; }
     .chart-modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 300;
       display: none; align-items: center; justify-content: center; padding: 24px; }
     .chart-modal.on { display: flex; }
@@ -1006,9 +1014,11 @@
     renderDetail(data);
   }
 
-  // ── 股价走势：区间切换 + 点开大图 ───────────────────────────────
+  // ── 股价走势：区间切换 + 统一刻度 + 点开大图 ─────────────────────
   let detailBars = [];
+  let detailYearBars = [];
   let priceRange = 30;
+  let priceUnified = false;   // 统一刻度：所有区间共用「近一年」这把尺子
   const PRICE_RANGES = [[7, "一周"], [15, "半个月"], [30, "一个月"], [90, "三个月"]];
 
   function priceSeries(range) {
@@ -1016,39 +1026,90 @@
     return range >= b.length ? b.slice() : b.slice(-range);
   }
 
+  function yearRange() {
+    const src = (detailYearBars && detailYearBars.length > 20) ? detailYearBars : detailBars;
+    const cs = (src || []).map(b => b.close).filter(v => v != null && isFinite(v));
+    if (cs.length < 2) return null;
+    return { min: Math.min(...cs), max: Math.max(...cs), n: cs.length };
+  }
+
   function setPriceRange(n) {
     priceRange = n;
+    rerenderPrice();
+    if (document.getElementById("chartModal")?.classList.contains("on")) openPriceChart();
+  }
+
+  function toggleUnified() {
+    priceUnified = !priceUnified;
+    rerenderPrice();
+    if (document.getElementById("chartModal")?.classList.contains("on")) openPriceChart();
+  }
+
+  function rerenderPrice() {
     const host = document.getElementById("priceChartHost");
     if (host) host.innerHTML = priceChartInner();
-    if (document.getElementById("chartModal")?.classList.contains("on")) openPriceChart();
+  }
+
+  function uniSwitch() {
+    return `<button class="uswitch ${priceUnified ? "on" : ""}" onclick="event.stopPropagation();toggleUnified()"
+      title="打开后所有区间共用近一年的纵轴范围，波动大小可以直接横向比较">统一刻度</button>`;
+  }
+
+  // 一句话说清「这段波动在它自己历史上算什么量级」
+  function chartMeta(bars) {
+    const closes = bars.map(b => b.close).filter(v => v != null && isFinite(v));
+    if (closes.length < 2) return "";
+    const hi = Math.max(...closes), lo = Math.min(...closes), amp = hi - lo;
+    const chg = (closes[closes.length - 1] / closes[0] - 1) * 100;
+    const chgCls = chg > 0 ? "var(--red)" : chg < 0 ? "var(--green)" : "var(--muted)";
+    const yr = yearRange();
+    const perDayAll = chg / Math.max(1, bars.length - 1);
+    const perClsAll = perDayAll > 0 ? "var(--red)" : perDayAll < 0 ? "var(--green)" : "var(--muted)";
+    if (!yr || yr.max <= yr.min) {
+      return `区间涨跌 <b style="color:${chgCls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b>
+        · 日均 <b style="color:${perClsAll}">${perDayAll >= 0 ? "+" : ""}${perDayAll.toFixed(2)}%</b>
+        · 振幅 <b>${amp.toFixed(2)} 元</b>`;
+    }
+    const share = (amp / (yr.max - yr.min)) * 100;
+    // 「占全年空间」和「跌得多快」是两件事：一个看纵向位置，一个看日均速度
+    const level = share >= 70 ? "占了全年空间的大头" : share >= 40 ? "中等偏上" : share >= 15 ? "正常幅度" : "只占全年一小块";
+    const perDay = perDayAll, perCls = perClsAll;
+    return `区间涨跌 <b style="color:${chgCls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b>
+      · 日均 <b style="color:${perCls}">${perDay >= 0 ? "+" : ""}${perDay.toFixed(2)}%</b>
+      · 振幅 <b>${amp.toFixed(2)} 元</b>（占近 ${yr.n} 日全幅 <b>${share < 10 ? share.toFixed(1) : share.toFixed(0)}%</b>，${level}）
+      · 区间 <b>${bars[0].trade_date} ~ ${bars[bars.length - 1].trade_date}</b>
+      · 近一年 <b>${yr.min.toFixed(2)} ~ ${yr.max.toFixed(2)}</b>
+      · <span style="color:#94a3b8">${priceUnified ? "统一刻度" : "自适应刻度"}</span>`;
   }
 
   function priceChartInner() {
     const bars = priceSeries(priceRange);
     const tabs = PRICE_RANGES.map(([n, label]) =>
       `<button class="${n === priceRange ? "on" : ""}" onclick="setPriceRange(${n})">${label}</button>`).join("");
+    const uni = uniSwitch();
     if (!bars || bars.length < 2) {
-      return `<div class="pchart"><div class="pchart-head"><div class="range-tabs">${tabs}</div></div>
+      return `<div class="pchart"><div class="pchart-head"><div class="range-tabs">${tabs}${uni}</div></div>
         <div class="empty-hint" style="padding:14px;">这段时间没有足够的日线数据</div></div>`;
     }
-    const svg = drawPriceSvg(bars, 520, 110, false);
-    const chg = bars.length > 1 ? (bars[bars.length - 1].close / bars[0].close - 1) * 100 : 0;
-    const chgCls = chg > 0 ? "var(--red)" : chg < 0 ? "var(--green)" : "var(--muted)";
+    const svg = drawPriceSvg(bars, 520, 118, false, priceUnified);
     return `<div class="pchart">
       <div class="pchart-head">
-        <div class="range-tabs">${tabs}</div>
-        <div class="pchart-tip">区间涨跌 <b style="color:${chgCls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b> · 点图放大</div>
+        <div class="range-tabs">${tabs}${uni}</div>
       </div>
-      <div onclick="openPriceChart()">${svg}</div>
+      <div onclick="openPriceChart()" style="cursor:zoom-in;">${svg}</div>
+      <div class="chart-meta" style="margin:4px 2px 0;">${chartMeta(bars)}</div>
     </div>`;
   }
 
-  function drawPriceSvg(bars, w, h, big) {
+  function drawPriceSvg(bars, w, h, big, unified) {
     const pad = big ? 46 : 12;
     const padR = big ? 18 : 10, padT = big ? 16 : 14, padB = big ? 30 : 16;
     const closes = bars.map(b => b.close).filter(v => v != null && isFinite(v));
     if (closes.length < 2) return "";
     let min = Math.min(...closes), max = Math.max(...closes);
+    // 统一刻度：换成「近一年」的范围，让不同时间窗在同一把尺子上比较
+    const yr = unified ? yearRange() : null;
+    if (yr) { min = yr.min; max = yr.max; }
     if (max === min) { max = min * 1.01 + 0.01; min = min * 0.99 - 0.01; }
     const padY = (max - min) * 0.08;
     min -= padY; max += padY;
@@ -1072,15 +1133,30 @@
         grid += `<text x="${xOf(i).toFixed(1)}" y="${h - 8}" font-size="10" fill="#94a3b8" text-anchor="${anchor}">${bars[i].trade_date.slice(5)}</text>`;
       });
     }
+    // 统一刻度下，把近一年最高/最低画成虚线，短窗口就能看出自己处在什么位置
+    let refs = "";
+    if (unified && yr) {
+      [[yr.max, "近一年高"], [yr.min, "近一年低"]].forEach(([v, label]) => {
+        const y = yOf(v);
+        if (y < padT - 2 || y > padT + ih + 2) return;
+        refs += `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${pad + iw}" y2="${y.toFixed(1)}"
+            stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"/>
+          <text x="${pad + 4}" y="${(y - 3).toFixed(1)}" font-size="9" fill="#94a3b8">${label} ${v.toFixed(2)}</text>`;
+      });
+    }
     const first = bars[0].trade_date, last = bars[bars.length - 1].trade_date;
     const hi = Math.max(...closes), lo = Math.min(...closes);
-    const label = big ? "" : `<text x="8" y="13" font-size="10" fill="#64748b">高 ${hi.toFixed(2)}　低 ${lo.toFixed(2)}　${first} ~ ${last}</text>`;
+    const scaleNote = unified ? "统一刻度" : "自适应";
+    const label = big
+      ? `<text x="${pad}" y="13" font-size="10" fill="#94a3b8">${scaleNote}${unified ? " · 虚线为近一年高/低" : " · 纵轴随区间缩放，看形状也要看数字"}</text>`
+      : "";
     return `<svg class="pchart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"
         style="width:100%;height:${big ? 420 : 110}px;background:#fff;border-radius:8px;">
       <defs><linearGradient id="pg${big ? "big" : "sm"}" x1="0" y1="0" x2="0" y2="1">
         <stop offset="0%" stop-color="#1d4ed8" stop-opacity=".16"/>
         <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0"/>
       </linearGradient></defs>
+      ${refs}
       ${grid}
       <polygon points="${area}" fill="url(#pg${big ? "big" : "sm"})"/>
       <polyline fill="none" stroke="#1d4ed8" stroke-width="${big ? 2 : 1.8}" stroke-linejoin="round" points="${pts}"/>
@@ -1106,11 +1182,12 @@
       <div class="chart-head">
         <h3>${name} · ${bars[0].trade_date} ~ ${bars[bars.length - 1].trade_date}</h3>
         <div style="display:flex;gap:12px;align-items:center;">
-          <div class="range-tabs">${tabs}</div>
+          <div class="range-tabs">${tabs}${uniSwitch()}</div>
           <button class="chart-close" onclick="closePriceChart()">关闭</button>
         </div>
       </div>
-      ${drawPriceSvg(bars, 900, 420, true)}
+      <div class="chart-meta">${chartMeta(bars)}</div>
+      ${drawPriceSvg(bars, 900, 420, true, priceUnified)}
     </div>`;
     modal.classList.add("on");
     document.addEventListener("keydown", escCloseChart);
@@ -1123,8 +1200,9 @@
 
   function escCloseChart(e) { if (e.key === "Escape") closePriceChart(); }
 
-  function buildPriceChart(bars) {
+  function buildPriceChart(bars, yearBars) {
     detailBars = bars || [];
+    detailYearBars = yearBars || [];
     return `<div id="priceChartHost">${priceChartInner()}</div>`;
   }
 
@@ -1484,7 +1562,7 @@
       </div>
 
       <div class="section-title">股价走势（可切换区间，点图放大）</div>
-      ${buildPriceChart(data.bars)}
+      ${buildPriceChart(data.bars, data.bars_year)}
 
       <div class="section-title">近6期核心财务快照</div>
       ${finRows ? `<table><thead><tr><th>报告期</th><th>ROE</th><th>营业收入</th><th>扣非净利</th><th>扣非同比</th><th>负债率</th></tr></thead><tbody>${finRows}</tbody></table>` : '<div class="empty-hint">暂无财报快照</div>'}

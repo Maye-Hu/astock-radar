@@ -1030,6 +1030,12 @@ def _stock_bundle(symbol: str) -> dict[str, Any]:
         "deep_read_gate": gate,
         "financials": fins,
         "bars": bars,
+        # 近一年（最多 250 个交易日）的收盘序列：给走势图当「统一刻度」的尺子。
+        # 只回 trade_date + close，约 5KB，不会把详情接口撑大。
+        "bars_year": [
+            {"trade_date": str(r["trade_date"])[:10], "close": r["close"]}
+            for r in bars_long[-250:]
+        ],
         "events": events,
     }
     bundle["conclusion"] = build_conclusion_card(context_from_bundle(bundle))
