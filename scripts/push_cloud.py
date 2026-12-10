@@ -241,18 +241,30 @@ def main() -> int:
     emit(f"  用时 {time.time() - started:.1f} 秒")
 
     # ---------- 5/5 触发 Render 部署 ----------
+    want_wait = "--wait" in sys.argv
+    prev_commit = ""
+    if want_wait:
+        try:
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from render_agent import probe_version  # noqa: PLC0415
+
+            prev_commit = str(probe_version()[1].get("commit", "") or "")
+            emit(f"  部署前线上 commit：{prev_commit[:12] or '未知'}")
+        except Exception as exc:  # noqa: BLE001
+            emit(f"  ! 读线上版本失败（继续）：{type(exc).__name__}: {exc}")
+
     deploy_note = trigger_deploy()
     emit(f"  {deploy_note}")
     emit("  网址：https://astock-radar.onrender.com")
 
-    # ---------- 6/6 可选：等到线上真的就绪 ----------
-    if "--wait" in sys.argv:
+    # ---------- 6/6 可选：等到线上真的换成新版本 ----------
+    if want_wait:
         emit("  等待线上就绪（Render 一般 2-5 分钟）…")
         try:
             sys.path.insert(0, str(ROOT / "scripts"))
             from render_agent import wait_online  # noqa: PLC0415
 
-            wait_online(limit_sec=600, interval=15)
+            wait_online(limit_sec=600, interval=15, prev_commit=prev_commit)
         except Exception as exc:  # noqa: BLE001
             emit(f"  ! 等待过程出错（不影响已完成的推送）：{type(exc).__name__}: {exc}")
     else:

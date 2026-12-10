@@ -219,26 +219,38 @@ def probe_health() -> tuple[bool, str]:
         return False, f"{type(e).__name__}: {e}"
 
 
-def wait_online(limit_sec: int = 600, interval: int = 15, expect_commit: str | None = None) -> bool:
+def wait_online(
+    limit_sec: int = 600,
+    interval: int = 15,
+    prev_commit: str | None = None,
+    expect_commit: str | None = None,
+) -> bool:
     """轮询直到线上跑的就是这份新代码。
 
-    只看到 HTTP 200 是不够的——旧实例还在应答同样返回 200。所以比对
-    /api/version 的 commit 与本地 HEAD；本机拿不到 HEAD 时退回只看 200。
+    只看到 HTTP 200 是不够的——旧实例还在应答同样返回 200。
+    默认用 prev_commit（触发部署前读到的线上 commit）作基准：等到它变了才算上线。
+    本机 git push 走的是 GitHub Contents API 兜底路径时，远端会重新生成 commit SHA，
+    与本地 HEAD 对不上，所以 expect_commit 只在显式传入时才比对。
     """
-    want = (expect_commit if expect_commit is not None else local_head())[:12]
+    base = (prev_commit or "").strip()
+    want = (expect_commit or "").strip()[:12]
     start = time.time()
     while time.time() - start < limit_sec:
         ok, info = probe_health()
         vstatus, ver = probe_version()
-        got = str(ver.get("commit", ""))[:12]
+        got = str(ver.get("commit", "")).strip()
         elapsed = int(time.time() - start)
-        if ok and (not want or got == want):
-            print(f"  线上已就绪（用时 {elapsed}s）：{info} commit={got or '未知'}")
+        changed = bool(got) and got != base
+        matched = bool(want) and got[:12] == want
+        if ok and (matched or (not want and changed)):
+            print(f"  线上已就绪（用时 {elapsed}s）：{info} commit={got[:12] or '未知'}")
             return True
         if not ok:
             print(f"  …等待中 {elapsed}s：{info}")
+        elif not got:
+            print(f"  …线上在跑但读不到 commit {elapsed}s")
         else:
-            print(f"  …旧版本仍在应答 {elapsed}s：commit={got or '未知'}，期望 {want}")
+            print(f"  …旧版本仍在应答 {elapsed}s：commit={got[:12]}，基线 {base[:12] or '无'}")
         time.sleep(interval)
     print(f"  {limit_sec}s 内未就绪，稍后手动 python scripts/render_agent.py health")
     return False
