@@ -399,6 +399,28 @@
     .pbar-prev { position: absolute; top: -3px; width: 2px; height: 19px; background: #0f172a; opacity: .55; border-radius: 1px; }
     .pbar-spark { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
     .pbar-spark polyline { fill: none; stroke: rgba(15, 23, 42, .42); stroke-width: 1.3; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+
+    /* 股价走势卡：区间切换 + 点击放大 */
+    .pchart { background: #f8fafc; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px 6px; }
+    .pchart-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 8px; }
+    .pchart-tip { font-size: 11px; color: var(--muted); }
+    .pchart-tip b { font-variant-numeric: tabular-nums; }
+    .pchart-svg { display: block; cursor: zoom-in; }
+    .range-tabs { display: flex; gap: 4px; }
+    .range-tabs button { border: 1px solid var(--border); background: #fff; color: var(--muted);
+      font-size: 12px; padding: 3px 10px; border-radius: 7px; cursor: pointer; transition: all .15s; }
+    .range-tabs button:hover { color: var(--primary); border-color: #c7d7f7; }
+    .range-tabs button.on { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+    .chart-modal { position: fixed; inset: 0; background: rgba(15, 23, 42, .55); z-index: 300;
+      display: none; align-items: center; justify-content: center; padding: 24px; }
+    .chart-modal.on { display: flex; }
+    .chart-box { background: var(--panel); border-radius: 14px; padding: 16px 18px 14px;
+      width: min(940px, 100%); box-shadow: 0 24px 64px rgba(15, 23, 42, .32); }
+    .chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+    .chart-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+    .chart-close { border: 1px solid var(--border); background: #fff; color: var(--muted);
+      font-size: 12px; padding: 4px 12px; border-radius: 7px; cursor: pointer; }
+    .chart-close:hover { color: var(--red); border-color: #f3c9c9; }
     .pbar-trend { flex: 0 0 58px; width: 58px; height: 16px; overflow: visible; }
     .pbar-trend polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
     .pbar-val { width: 58px; text-align: right; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -984,24 +1006,126 @@
     renderDetail(data);
   }
 
-  function buildPriceChart(bars) {
-    if (!bars || bars.length < 2) return `<div class="empty-hint" style="padding:12px;">暂无历史日线图</div>`;
-    const w = 520, h = 110, pad = 10;
-    const closes = bars.map(b => b.close).filter(Boolean);
-    const min = Math.min(...closes), max = Math.max(...closes);
-    const span = max - min || 1;
-    const pts = bars.map((b, i) => {
-      const x = pad + (i / (bars.length - 1)) * (w - pad * 2);
-      const y = h - pad - ((b.close - min) / span) * (h - pad * 2);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(" ");
+  // ── 股价走势：区间切换 + 点开大图 ───────────────────────────────
+  let detailBars = [];
+  let priceRange = 30;
+  const PRICE_RANGES = [[7, "一周"], [15, "半个月"], [30, "一个月"], [90, "三个月"]];
+
+  function priceSeries(range) {
+    const b = detailBars || [];
+    return range >= b.length ? b.slice() : b.slice(-range);
+  }
+
+  function setPriceRange(n) {
+    priceRange = n;
+    const host = document.getElementById("priceChartHost");
+    if (host) host.innerHTML = priceChartInner();
+    if (document.getElementById("chartModal")?.classList.contains("on")) openPriceChart();
+  }
+
+  function priceChartInner() {
+    const bars = priceSeries(priceRange);
+    const tabs = PRICE_RANGES.map(([n, label]) =>
+      `<button class="${n === priceRange ? "on" : ""}" onclick="setPriceRange(${n})">${label}</button>`).join("");
+    if (!bars || bars.length < 2) {
+      return `<div class="pchart"><div class="pchart-head"><div class="range-tabs">${tabs}</div></div>
+        <div class="empty-hint" style="padding:14px;">这段时间没有足够的日线数据</div></div>`;
+    }
+    const svg = drawPriceSvg(bars, 520, 110, false);
+    const chg = bars.length > 1 ? (bars[bars.length - 1].close / bars[0].close - 1) * 100 : 0;
+    const chgCls = chg > 0 ? "var(--red)" : chg < 0 ? "var(--green)" : "var(--muted)";
+    return `<div class="pchart">
+      <div class="pchart-head">
+        <div class="range-tabs">${tabs}</div>
+        <div class="pchart-tip">区间涨跌 <b style="color:${chgCls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</b> · 点图放大</div>
+      </div>
+      <div onclick="openPriceChart()">${svg}</div>
+    </div>`;
+  }
+
+  function drawPriceSvg(bars, w, h, big) {
+    const pad = big ? 46 : 12;
+    const padR = big ? 18 : 10, padT = big ? 16 : 14, padB = big ? 30 : 16;
+    const closes = bars.map(b => b.close).filter(v => v != null && isFinite(v));
+    if (closes.length < 2) return "";
+    let min = Math.min(...closes), max = Math.max(...closes);
+    if (max === min) { max = min * 1.01 + 0.01; min = min * 0.99 - 0.01; }
+    const padY = (max - min) * 0.08;
+    min -= padY; max += padY;
+    const iw = w - pad - padR, ih = h - padT - padB;
+    const xOf = i => pad + (bars.length <= 1 ? 0 : (i / (bars.length - 1)) * iw);
+    const yOf = v => padT + ih - ((v - min) / (max - min)) * ih;
+    const pts = bars.map((b, i) => `${xOf(i).toFixed(1)},${yOf(b.close).toFixed(1)}`).join(" ");
+    const area = `${pad},${padT + ih} ${pts} ${(pad + iw).toFixed(1)},${padT + ih}`;
+
+    let grid = "";
+    if (big) {
+      for (let k = 0; k <= 4; k++) {
+        const v = min + ((max - min) * k) / 4;
+        const y = yOf(v);
+        grid += `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${pad + iw}" y2="${y.toFixed(1)}" stroke="#eef2f7" stroke-width="1"/>`;
+        grid += `<text x="${pad - 6}" y="${(y + 3.5).toFixed(1)}" font-size="10" fill="#94a3b8" text-anchor="end">${v.toFixed(2)}</text>`;
+      }
+      const idx = [0, Math.floor(bars.length / 2), bars.length - 1];
+      idx.forEach(i => {
+        const anchor = i === 0 ? "start" : i === bars.length - 1 ? "end" : "middle";
+        grid += `<text x="${xOf(i).toFixed(1)}" y="${h - 8}" font-size="10" fill="#94a3b8" text-anchor="${anchor}">${bars[i].trade_date.slice(5)}</text>`;
+      });
+    }
     const first = bars[0].trade_date, last = bars[bars.length - 1].trade_date;
-    return `
-      <svg viewBox="0 0 ${w} ${h}" style="width:100%;height:110px;background:#f8fafc;border:1px solid var(--border);border-radius:8px;">
-        <polyline fill="none" stroke="#1d4ed8" stroke-width="2" points="${pts}" />
-        <text x="10" y="16" font-size="10" fill="#64748b">高 ${max.toFixed(2)}</text>
-        <text x="10" y="${h-6}" font-size="10" fill="#64748b">低 ${min.toFixed(2)} (${first} ~ ${last})</text>
-      </svg>`;
+    const hi = Math.max(...closes), lo = Math.min(...closes);
+    const label = big ? "" : `<text x="8" y="13" font-size="10" fill="#64748b">高 ${hi.toFixed(2)}　低 ${lo.toFixed(2)}　${first} ~ ${last}</text>`;
+    return `<svg class="pchart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"
+        style="width:100%;height:${big ? 420 : 110}px;background:#fff;border-radius:8px;">
+      <defs><linearGradient id="pg${big ? "big" : "sm"}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="#1d4ed8" stop-opacity=".16"/>
+        <stop offset="100%" stop-color="#1d4ed8" stop-opacity="0"/>
+      </linearGradient></defs>
+      ${grid}
+      <polygon points="${area}" fill="url(#pg${big ? "big" : "sm"})"/>
+      <polyline fill="none" stroke="#1d4ed8" stroke-width="${big ? 2 : 1.8}" stroke-linejoin="round" points="${pts}"/>
+      ${label}
+    </svg>`;
+  }
+
+  function openPriceChart() {
+    const bars = priceSeries(priceRange);
+    if (!bars || bars.length < 2) return;
+    let modal = document.getElementById("chartModal");
+    if (!modal) {
+      modal = document.createElement("div");
+      modal.id = "chartModal";
+      modal.className = "chart-modal";
+      modal.onclick = e => { if (e.target === modal) closePriceChart(); };
+      document.body.appendChild(modal);
+    }
+    const name = (document.getElementById("detailTitle")?.textContent || "").split("·")[0];
+    const tabs = PRICE_RANGES.map(([n, label]) =>
+      `<button class="${n === priceRange ? "on" : ""}" onclick="event.stopPropagation();setPriceRange(${n})">${label}</button>`).join("");
+    modal.innerHTML = `<div class="chart-box" onclick="event.stopPropagation()">
+      <div class="chart-head">
+        <h3>${name} · ${bars[0].trade_date} ~ ${bars[bars.length - 1].trade_date}</h3>
+        <div style="display:flex;gap:12px;align-items:center;">
+          <div class="range-tabs">${tabs}</div>
+          <button class="chart-close" onclick="closePriceChart()">关闭</button>
+        </div>
+      </div>
+      ${drawPriceSvg(bars, 900, 420, true)}
+    </div>`;
+    modal.classList.add("on");
+    document.addEventListener("keydown", escCloseChart);
+  }
+
+  function closePriceChart() {
+    document.getElementById("chartModal")?.classList.remove("on");
+    document.removeEventListener("keydown", escCloseChart);
+  }
+
+  function escCloseChart(e) { if (e.key === "Escape") closePriceChart(); }
+
+  function buildPriceChart(bars) {
+    detailBars = bars || [];
+    return `<div id="priceChartHost">${priceChartInner()}</div>`;
   }
 
   const CC_TONE_CLS = { good: "t-good", warn: "t-warn", bad: "t-bad", unknown: "t-unknown" };
@@ -1359,7 +1483,7 @@
         </div>
       </div>
 
-      <div class="section-title">近90日股价走势</div>
+      <div class="section-title">股价走势（可切换区间，点图放大）</div>
       ${buildPriceChart(data.bars)}
 
       <div class="section-title">近6期核心财务快照</div>
