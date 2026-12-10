@@ -1136,12 +1136,13 @@
     // 统一刻度下，把近一年最高/最低画成虚线，短窗口就能看出自己处在什么位置
     let refs = "";
     if (unified && yr) {
-      [[yr.max, "近一年高"], [yr.min, "近一年低"]].forEach(([v, label]) => {
+      // 高点标签放线上方、低点标签放下方，避免和贴着边界的曲线叠在一起
+      [[yr.max, "近一年高", -4], [yr.min, "近一年低", 11]].forEach(([v, label, dy]) => {
         const y = yOf(v);
         if (y < padT - 2 || y > padT + ih + 2) return;
         refs += `<line x1="${pad}" y1="${y.toFixed(1)}" x2="${pad + iw}" y2="${y.toFixed(1)}"
             stroke="#cbd5e1" stroke-width="1" stroke-dasharray="4 3"/>
-          <text x="${pad + 4}" y="${(y - 3).toFixed(1)}" font-size="9" fill="#94a3b8">${label} ${v.toFixed(2)}</text>`;
+          <text x="${pad + 4}" y="${(y + dy).toFixed(1)}" font-size="9" fill="#94a3b8">${label} ${v.toFixed(2)}</text>`;
       });
     }
     const first = bars[0].trade_date, last = bars[bars.length - 1].trade_date;
