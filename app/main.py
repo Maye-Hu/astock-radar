@@ -778,18 +778,18 @@ def api_daily_attribution(days: int = 30, limit: int = 12) -> dict[str, Any]:
         g_sector = lg(m1, m0) if (m0 and m1) else None
         g_idio = round(g_pe - g_sector, 2) if g_sector is not None else None
 
-        # 一句话结论：先看是谁把 PE 推下去的，方向要对
+        # 一句话结论：谁把 PE 推得更狠，就报谁（股价跌幅 vs 盈利增幅，取绝对值大的）
         if g_pe <= -8:
-            if g_eps >= 10 and abs(g_eps) >= abs(g_price) * 0.6:
-                verdict, tone = "盈利上修压低了估值", "good"
-            elif g_price <= -12:
+            if g_price <= -12 and abs(g_price) >= abs(g_eps):
                 verdict, tone = "股价下跌杀出来便宜", "buy"
+            elif g_eps >= 10:
+                verdict, tone = "盈利上修压低了估值", "good"
             elif g_sector is not None and g_sector <= -8 and (g_idio is None or abs(g_idio) <= abs(g_sector) + 4):
                 verdict, tone = "行业整体在杀估值", "sector"
             else:
                 verdict, tone = "缓慢变便宜", "flat"
         elif g_pe >= 8:
-            if g_price >= 12 and abs(g_price) >= abs(g_eps) * 0.6:
+            if g_price >= 12 and abs(g_price) >= abs(g_eps):
                 verdict, tone = "股价上涨抬高了估值", "rich"
             elif g_eps <= -10:
                 verdict, tone = "盈利下修，估值被动抬高", "bad"

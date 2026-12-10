@@ -499,8 +499,15 @@
 
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
-        <strong>这一月，估值为什么变了</strong>
-        <span class="th-sub">对数分解：PE 变化 = 股价推动 + 盈利推动（盈利增速取负号）+ 行业参照 · 红=推高估值，绿=压低估值</span>
+        <div class="toolbar">
+          <strong id="attrTitle">这一月，估值为什么变了</strong>
+          <select id="attrWindow" onchange="loadDaily()" style="width:104px;">
+            <option value="7">近一周</option>
+            <option value="30" selected>近一月</option>
+            <option value="90">近一季</option>
+          </select>
+        </div>
+        <span class="th-sub" id="attrSub">对数分解：PE 变化 = 股价推动 + 盈利推动（盈利增速取负号）+ 行业参照 · 红=推高估值，绿=压低估值</span>
       </div>
       <div id="dailyAttr" style="padding:10px 16px 16px;"></div>
     </div>
@@ -1654,12 +1661,14 @@
   async function loadDaily(force) {
     const sel = document.getElementById("dailyDate");
     const q = (sel && sel.value && !force) ? `?date=${encodeURIComponent(sel.value)}` : "";
+    const winSel = document.getElementById("attrWindow");
+    const win = winSel ? parseInt(winSel.value, 10) || 30 : 30;
     let data, trend = null, attr = null;
     try {
       const [d1, t1, a1] = await Promise.all([
         api(`/api/daily${q}`),
-        api(`/api/daily/trend?days=30`).catch(() => null),
-        api(`/api/daily/attribution?days=30&limit=10`).catch(() => null),
+        api(`/api/daily/trend?days=${win}`).catch(() => null),
+        api(`/api/daily/attribution?days=${win}&limit=10`).catch(() => null),
       ]);
       data = d1; trend = t1; attr = a1;
     } catch (e) {
@@ -1667,7 +1676,12 @@
       return;
     }
     renderDaily(data, trend);
-    renderDailyAttribution(attr);
+    renderDailyAttribution(attr, win);
+  }
+
+  function windowLabel(days) {
+    const d = days || 30;
+    return d <= 8 ? "一周" : d >= 60 ? "一季" : "一月";
   }
 
   function attrBar(label, val, maxAbs) {
@@ -1681,12 +1695,20 @@
       <span class="attr-val" style="color:${pos ? "var(--red)" : "var(--green)"}">${val > 0 ? "+" : ""}${val.toFixed(1)}</span></div>`;
   }
 
-  function renderDailyAttribution(a) {
+  function renderDailyAttribution(a, winDays) {
     const box = document.getElementById("dailyAttr");
     if (!box) return;
+    const realDays = a.days || winDays || 30;
+    const winTxt = realDays <= 8 ? "一周" : realDays >= 60 ? "一季" : "一月";
+    const titleEl = document.getElementById("attrTitle");
+    if (titleEl) titleEl.textContent = `这一${winTxt}，估值为什么变了`;
     if (!a || !a.rows || !a.rows.length) {
       box.innerHTML = `<div class="empty-hint">${(a && a.message) || "暂无归因数据，需要至少两个交易日的快照。"}</div>`;
       return;
+    }
+    const subEl = document.getElementById("attrSub");
+    if (subEl) {
+      subEl.textContent = `${a.dates[0]} → ${a.dates[1]}（${a.days} 个交易日，${a.total} 只可归因）· 对数分解：PE 变化 = 股价推动 + 盈利推动（取负号）+ 行业参照 · 红=推高估值，绿=压低`;
     }
     const maxAbs = Math.max(1, ...a.rows.map(r => Math.max(
       Math.abs(r.g_price || 0), Math.abs(r.g_eps || 0), Math.abs(r.g_sector || 0))));
@@ -1764,16 +1786,17 @@
     const delta = (first == null || last == null) ? null : last - first;
     const color = last == null ? "#94a3b8" : DAILY_COLOR(last);
     const sm = t.summary || {};
+    const winTxt = (sm.days || 30) <= 8 ? "一周" : (sm.days || 30) >= 60 ? "一季" : "一月";
     const deltaTxt = delta == null ? "—"
-      : (Math.abs(delta) < 0.5 ? "一个月整体几乎不动"
-        : (delta < 0 ? `一个月整体更便宜 ${Math.abs(delta).toFixed(1)}pp`
-          : `一个月整体更贵 ${delta.toFixed(1)}pp`));
+      : (Math.abs(delta) < 0.5 ? `一个${winTxt}整体几乎不动`
+        : (delta < 0 ? `一个${winTxt}整体更便宜 ${Math.abs(delta).toFixed(1)}pp`
+          : `一个${winTxt}整体更贵 ${delta.toFixed(1)}pp`));
     const area = pts.length
       ? `${fx(pts[0][0]).toFixed(1)},${H - PAD} ${line} ${fx(pts[pts.length - 1][0]).toFixed(1)},${H - PAD}`
       : "";
     return `<div class="daily-kpi">
-      <div class="dk-title">近一月走势 <span>${sm.first || ""} → ${sm.last || ""}</span></div>
-      <svg viewBox="0 0 ${W} ${H}" width="100%" height="86" preserveAspectRatio="none" role="img" aria-label="近一月全池平均估值分位走势">
+      <div class="dk-title">近${winTxt}走势 <span>${sm.first || ""} → ${sm.last || ""}</span></div>
+      <svg viewBox="0 0 ${W} ${H}" width="100%" height="86" preserveAspectRatio="none" role="img" aria-label="近${winTxt}全池平均估值分位走势">
         <polygon points="${area}" fill="${color}" opacity="0.09"/>
         <polyline points="${line}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
         ${pts.length ? `<circle cx="${fx(pts[pts.length - 1][0]).toFixed(1)}" cy="${fy(last).toFixed(1)}" r="3.2" fill="${color}"/>` : ""}
@@ -1878,7 +1901,7 @@
         <div class="pbar-track" style="background:none">
           <span style="left:0">0% 便宜</span><span style="left:25%">25</span><span style="left:50%">50</span><span style="left:75%">75</span><span style="left:100%">贵 100%</span>
         </div>
-        <div class="pbar-trend" style="text-align:center">近一月</div>
+        <div class="pbar-trend" style="text-align:center">${windowLabel((t && t.summary && t.summary.days) || 30)}</div>
         <div class="pbar-val"></div>
         <div class="pbar-move">变化</div>
       </div>
@@ -1918,7 +1941,7 @@
           if (seg) {
             const up = (tr.d_pe_pct || 0);
             const c = up <= -1 ? "#059669" : up >= 1 ? "#dc2626" : "#94a3b8";
-            sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16" preserveAspectRatio="none" title="近一月相对走势：${tr.pe_pct_then == null ? "" : tr.pe_pct_then.toFixed(1) + "% → "}${p.toFixed(1)}%"><polyline points="${seg}" style="stroke:${c}"></polyline></svg>`;
+            sparkSvg = `<svg class="pbar-trend" viewBox="0 0 100 16" preserveAspectRatio="none" title="近${windowLabel((t && t.summary && t.summary.days) || 30)}相对走势：${tr.pe_pct_then == null ? "" : tr.pe_pct_then.toFixed(1) + "% → "}${p.toFixed(1)}%"><polyline points="${seg}" style="stroke:${c}"></polyline></svg>`;
           }
         }
       }

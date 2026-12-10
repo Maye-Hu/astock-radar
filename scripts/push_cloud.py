@@ -244,6 +244,19 @@ def main() -> int:
     deploy_note = trigger_deploy()
     emit(f"  {deploy_note}")
     emit("  网址：https://astock-radar.onrender.com")
+
+    # ---------- 6/6 可选：等到线上真的就绪 ----------
+    if "--wait" in sys.argv:
+        emit("  等待线上就绪（Render 一般 2-5 分钟）…")
+        try:
+            sys.path.insert(0, str(ROOT / "scripts"))
+            from render_agent import wait_online  # noqa: PLC0415
+
+            wait_online(limit_sec=600, interval=15)
+        except Exception as exc:  # noqa: BLE001
+            emit(f"  ! 等待过程出错（不影响已完成的推送）：{type(exc).__name__}: {exc}")
+    else:
+        emit("  想等它上线再退出：python scripts/render_agent.py deploy --wait")
     emit("=" * 56)
     return 0
 
