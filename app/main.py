@@ -5,11 +5,12 @@ from __future__ import annotations
 import base64
 import json
 import math
+import os
 import re
 import secrets
 import threading
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +214,23 @@ def _run_full_sync_bg() -> None:
 @app.get("/")
 def serve_index():
     return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+_PROCESS_START = datetime.now()
+
+
+@app.get("/api/version")
+def get_version() -> dict[str, Any]:
+    """线上版本指纹：用来确认「新部署」真的生效，而不是旧实例还在应答。
+
+    Render 会把提交 SHA 注入 RENDER_GIT_COMMIT；本地跑则回落到空串。
+    """
+    return {
+        "commit": os.environ.get("RENDER_GIT_COMMIT", "") or os.environ.get("GIT_COMMIT", ""),
+        "service": os.environ.get("RENDER_SERVICE_NAME", ""),
+        "started_at": _PROCESS_START.isoformat(timespec="seconds"),
+        "pid": os.getpid(),
+    }
 
 
 @app.get("/api/overview")

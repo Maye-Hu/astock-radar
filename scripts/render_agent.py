@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -166,6 +167,38 @@ def trigger_hook() -> str:
         return f"触发失败：{type(e).__name__} {e}"
 
 
+def probe_version() -> tuple[str, dict]:
+    """取线上版本指纹。返回 (状态, {commit, started_at, pid})。"""
+    import base64
+
+    env = load_env()
+    url = f"{PUBLIC_URL}/api/version"
+    req = urllib.request.Request(url, method="GET")
+    user, pwd = env.get("WEB_AUTH_USER", ""), env.get("WEB_AUTH_PASS", "")
+    if user and pwd:
+        tok = base64.b64encode(f"{user}:{pwd}".encode()).decode()
+        req.add_header("Authorization", f"Basic {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
+            return f"HTTP {r.status}", json.loads(r.read().decode("utf-8", "replace") or "{}")
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}", {}
+    except Exception as e:  # noqa: BLE001
+        return f"{type(e).__name__}: {e}", {}
+
+
+def local_head() -> str:
+    """本机（部署目录）当前提交 SHA。"""
+    deploy_dir = ROOT / "dist" / "cloud-app-deploy"
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "HEAD"], cwd=deploy_dir, capture_output=True, text=True, timeout=20
+        )
+        return out.stdout.strip() if out.returncode == 0 else ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def probe_health() -> tuple[bool, str]:
     """只打 HTTP，不走 API key：确认线上真的在跑。"""
     import base64
@@ -186,15 +219,26 @@ def probe_health() -> tuple[bool, str]:
         return False, f"{type(e).__name__}: {e}"
 
 
-def wait_online(limit_sec: int = 600, interval: int = 15) -> bool:
-    """轮询直到线上接口返回 200（部署完成后用）。"""
+def wait_online(limit_sec: int = 600, interval: int = 15, expect_commit: str | None = None) -> bool:
+    """轮询直到线上跑的就是这份新代码。
+
+    只看到 HTTP 200 是不够的——旧实例还在应答同样返回 200。所以比对
+    /api/version 的 commit 与本地 HEAD；本机拿不到 HEAD 时退回只看 200。
+    """
+    want = (expect_commit if expect_commit is not None else local_head())[:12]
     start = time.time()
     while time.time() - start < limit_sec:
         ok, info = probe_health()
-        if ok:
-            print(f"  线上已就绪（用时 {int(time.time() - start)}s）：{info}")
+        vstatus, ver = probe_version()
+        got = str(ver.get("commit", ""))[:12]
+        elapsed = int(time.time() - start)
+        if ok and (not want or got == want):
+            print(f"  线上已就绪（用时 {elapsed}s）：{info} commit={got or '未知'}")
             return True
-        print(f"  …等待中 {int(time.time() - start)}s：{info}")
+        if not ok:
+            print(f"  …等待中 {elapsed}s：{info}")
+        else:
+            print(f"  …旧版本仍在应答 {elapsed}s：commit={got or '未知'}，期望 {want}")
         time.sleep(interval)
     print(f"  {limit_sec}s 内未就绪，稍后手动 python scripts/render_agent.py health")
     return False
