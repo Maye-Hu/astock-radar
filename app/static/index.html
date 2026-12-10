@@ -1149,7 +1149,7 @@
     const hi = Math.max(...closes), lo = Math.min(...closes);
     const scaleNote = unified ? "统一刻度" : "自适应";
     const label = big
-      ? `<text x="${pad}" y="13" font-size="10" fill="#94a3b8">${scaleNote}${unified ? " · 虚线为近一年高/低" : " · 纵轴随区间缩放，看形状也要看数字"}</text>`
+      ? `<text x="${pad + iw}" y="12" font-size="10" fill="#94a3b8" text-anchor="end">${scaleNote}${unified ? " · 虚线为近一年高/低" : " · 纵轴随区间缩放，看形状也要看数字"}</text>`
       : "";
     return `<svg class="pchart-svg" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"
         style="width:100%;height:${big ? 420 : 110}px;background:#fff;border-radius:8px;">
