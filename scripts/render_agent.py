@@ -260,6 +260,7 @@ def wait_online(
     interval: int = 15,
     prev_commit: str | None = None,
     expect_commit: str | None = None,
+    prev_deploy_id: str = "",
     stall_limit: int = 600,
     auto_cancel: bool = True,
 ) -> bool:
@@ -307,6 +308,13 @@ def wait_online(
             print(f"  ✗ 部署已失败：status={dstat}  deploy={did}")
             print(f"    看原因：python scripts/render_agent.py logs --deploy {did}")
             return False
+
+        # 新部署已 live 就算完成。这条优先于 commit 比对：重新部署同一个 commit 时
+        # （no-op deploy），RENDER_GIT_COMMIT 和容器 start 时间都不变，只有 deploy id 会换。
+        if dstat == "live" and did and did != prev_deploy_id:
+            ok2, info2 = probe_health()
+            print(f"  部署已 live（用时 {elapsed}s）：{did}  {info2 if ok2 else '健康检查未通过'}")
+            return bool(ok2)
 
         # 2) HTTP 探测
         ok, info = probe_health()
@@ -356,10 +364,25 @@ def wait_online(
 
 
 def cmd_deploy(args) -> int:
+    # 部署前先记录基准：线上 commit + 当前最新 deploy id。
+    # 只记 commit 是不够的——重新部署同一个 commit 时 commit 不会变，
+    # 只有 deploy id 会换成新的。
+    prev, prev_dep = "", ""
+    key = api_key()
+    try:
+        prev = str(probe_version()[1].get("commit", "") or "")
+    except Exception:  # noqa: BLE001
+        prev = ""
+    if key:
+        try:
+            prev_dep = str(latest_deploy(resolve_service(key), key).get("id", "") or "")
+        except SystemExit:
+            prev_dep = ""
+    print(f"部署前：commit={prev[:12] or '未知'}  deploy={prev_dep or '未知'}")
     print(trigger_hook())
     if args.wait:
-        print("等待 online…")
-        return 0 if wait_online(args.timeout) else 1
+        print("等待 online…（有 key 时会显示部署阶段，失败会立即判死）")
+        return 0 if wait_online(args.timeout, prev_commit=prev, prev_deploy_id=prev_dep) else 1
     return 0
 
 

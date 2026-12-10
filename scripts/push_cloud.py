@@ -243,13 +243,17 @@ def main() -> int:
     # ---------- 5/5 触发 Render 部署 ----------
     want_wait = "--wait" in sys.argv
     prev_commit = ""
+    prev_dep = ""
     if want_wait:
         try:
             sys.path.insert(0, str(ROOT / "scripts"))
-            from render_agent import probe_version  # noqa: PLC0415
+            from render_agent import api_key, latest_deploy, probe_version, resolve_service  # noqa: PLC0415
 
             prev_commit = str(probe_version()[1].get("commit", "") or "")
-            emit(f"  部署前线上 commit：{prev_commit[:12] or '未知'}")
+            k = api_key()
+            if k:
+                prev_dep = str(latest_deploy(resolve_service(k), k).get("id", "") or "")
+            emit(f"  部署前：commit={prev_commit[:12] or '未知'}  deploy={prev_dep or '未知'}")
         except Exception as exc:  # noqa: BLE001
             emit(f"  ! 读线上版本失败（继续）：{type(exc).__name__}: {exc}")
 
@@ -264,7 +268,7 @@ def main() -> int:
             sys.path.insert(0, str(ROOT / "scripts"))
             from render_agent import wait_online  # noqa: PLC0415
 
-            wait_online(limit_sec=600, interval=15, prev_commit=prev_commit)
+            wait_online(limit_sec=600, interval=15, prev_commit=prev_commit, prev_deploy_id=prev_dep)
         except Exception as exc:  # noqa: BLE001
             emit(f"  ! 等待过程出错（不影响已完成的推送）：{type(exc).__name__}: {exc}")
     else:
