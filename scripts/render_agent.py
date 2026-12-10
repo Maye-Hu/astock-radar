@@ -219,40 +219,139 @@ def probe_health() -> tuple[bool, str]:
         return False, f"{type(e).__name__}: {e}"
 
 
+# ── 部署状态判定 ────────────────────────────────────────────────────────
+# Render 的 deploy.status 取值。区分「还在正常推进」和「已经死了」，是判断
+# “等了很久到底是构建慢还是出问题”的唯一可靠依据——光看 HTTP 探测做不到，
+# 因为构建期间旧实例一直健康返回 200，看起来和卡死一模一样。
+ACTIVE_STATUS = {
+    "created",
+    "build_in_progress",
+    "update_in_progress",
+    "pre_deploy_in_progress",
+    "pre_deploy_in_progress",
+}
+DEAD_STATUS = {"build_failed", "canceled", "deactivated", "pre_deploy_failed"}
+
+
+def latest_deploy(sid: str, key: str) -> dict:
+    """最近一次部署对象（含 id/status/commit）。失败返回 {}。"""
+    try:
+        status, data = call("GET", f"/services/{sid}/deploys?limit=1", key=key)
+    except SystemExit:
+        return {}
+    if status != 200 or not isinstance(data, list) or not data:
+        return {}
+    item = data[0]
+    dep = item.get("deploy") or item
+    return dep if isinstance(dep, dict) else {}
+
+
+def cancel_deploy(sid: str, deploy_id: str, key: str) -> str:
+    """取消一次进行中的部署（判断为卡死时用）。"""
+    try:
+        status, body = call("POST", f"/services/{sid}/deploys/{deploy_id}/cancel", key=key)
+        return f"HTTP {status} {str(body)[:120]}"
+    except SystemExit:
+        return "缺少 API key"
+
+
 def wait_online(
-    limit_sec: int = 600,
+    limit_sec: int = 900,
     interval: int = 15,
     prev_commit: str | None = None,
     expect_commit: str | None = None,
+    stall_limit: int = 600,
+    auto_cancel: bool = True,
 ) -> bool:
-    """轮询直到线上跑的就是这份新代码。
+    """轮询直到线上换成新代码；顺手判断“是构建慢还是出了 bug”。
 
-    只看到 HTTP 200 是不够的——旧实例还在应答同样返回 200。
-    默认用 prev_commit（触发部署前读到的线上 commit）作基准：等到它变了才算上线。
-    本机 git push 走的是 GitHub Contents API 兜底路径时，远端会重新生成 commit SHA，
-    与本地 HEAD 对不上，所以 expect_commit 只在显式传入时才比对。
+    判据分三层，任一层给出结论就退出，不做无意义的干等：
+      1. 有 API key → 直接读部署对象 status。build_failed/canceled 立刻判死；
+         处于 created/build_in_progress/update_in_progress 则确认在正常推进。
+      2. 没有 key → 看三个“进展信号”：线上 start 时间变化（容器重启过）、
+         HTTP 非 200（实例在切换）、部署状态变化。有信号就继续等。
+      3. 连续 stall_limit 秒没有任何信号、且线上始终是旧版本 → 判定卡死
+         （hook 没生效或构建早就失败了），自动取消该次部署并返回失败。
+
+    比对本机 `git rev-parse HEAD` 是错的：push 走 GitHub Contents API 兜底时
+    远端会重新生成 SHA，和本地永远不同。基准只能是“触发前读到的线上 commit”。
     """
-    base = (prev_commit or "").strip()
+    base = (prev_commit or "").strip()[:12]
     want = (expect_commit or "").strip()[:12]
-    start = time.time()
-    while time.time() - start < limit_sec:
+    key = api_key()
+    sid = ""
+    if key:
+        try:
+            sid = resolve_service(key)
+        except SystemExit:
+            sid = ""
+    if not key:
+        print("  （未配 RENDER_API_KEY：只能靠 HTTP 探测，判断不了构建是慢还是挂了）")
+
+    t0 = time.time()
+    last_signal = t0
+    seen_started = ""
+    seen_status = ""
+    last_note = "启动"
+    while time.time() - t0 < limit_sec:
+        elapsed = int(time.time() - t0)
+
+        # 1) 权威进度（有 key 才有）
+        dep: dict = {}
+        if key and sid:
+            dep = latest_deploy(sid, key)
+        dstat = str(dep.get("status", "") or "")
+        did = str(dep.get("id", "") or "")
+
+        if dstat in DEAD_STATUS:
+            print(f"  ✗ 部署已失败：status={dstat}  deploy={did}")
+            print(f"    看原因：python scripts/render_agent.py logs --deploy {did}")
+            return False
+
+        # 2) HTTP 探测
         ok, info = probe_health()
-        vstatus, ver = probe_version()
-        got = str(ver.get("commit", "")).strip()
-        elapsed = int(time.time() - start)
-        changed = bool(got) and got != base
-        matched = bool(want) and got[:12] == want
-        if ok and (matched or (not want and changed)):
-            print(f"  线上已就绪（用时 {elapsed}s）：{info} commit={got[:12] or '未知'}")
+        _, ver = probe_version()
+        got = str(ver.get("commit", "") or "").strip()
+        started = str(ver.get("started_at", "") or "").strip()
+
+        if got and (got[:12] == want or (not want and got[:12] != base)):
+            print(f"  线上已就绪（用时 {elapsed}s）：commit={got[:12]} started={started}")
             return True
+
+        # 3) 进展信号
         if not ok:
-            print(f"  …等待中 {elapsed}s：{info}")
-        elif not got:
-            print(f"  …线上在跑但读不到 commit {elapsed}s")
+            last_signal = time.time()
+        if started and started != seen_started:
+            seen_started = started
+            last_signal = time.time()
+        if dstat and dstat != seen_status:
+            seen_status = dstat
+            last_signal = time.time()
+        # 只要部署对象说“正在推进”，就算有进展——它可能在这个状态上停好几分钟
+        if dstat in ACTIVE_STATUS:
+            last_signal = time.time()
+
+        idle = int(time.time() - last_signal)
+        if dstat:
+            last_note = f"部署 {dstat}"
+        elif ok:
+            last_note = "旧版本仍健康"
         else:
-            print(f"  …旧版本仍在应答 {elapsed}s：commit={got[:12]}，基线 {base[:12] or '无'}")
+            last_note = info
+        print(f"  …{elapsed}s  无进展 {idle}s  {last_note}  commit={got[:12] or '未知'}")
+
+        # 4) 卡死判定
+        if idle >= stall_limit:
+            print(f"  ✗ 连续 {idle}s 没有任何进展：没有重启、没有状态变化、线上始终是旧版本")
+            print("    结论：这已经不是构建慢，是构建没起来 / 早就失败了 / deploy hook 没生效")
+            if auto_cancel and key and sid and did:
+                print(f"    取消这次部署：{cancel_deploy(sid, did, key)}")
+            print(f"    复查：python scripts/render_agent.py status；日志：logs --deploy {did}")
+            return False
+
         time.sleep(interval)
-    print(f"  {limit_sec}s 内未就绪，稍后手动 python scripts/render_agent.py health")
+
+    print(f"  {limit_sec}s 到点仍未上线（最后状态：{last_note}），请 status/logs 复查")
     return False
 
 
