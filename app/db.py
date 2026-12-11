@@ -319,6 +319,17 @@ def init_db() -> None:
                 content_json TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS asset_bars_cache (
+                asset_key TEXT NOT NULL,
+                trade_date TEXT NOT NULL,
+                close REAL NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (asset_key, trade_date)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_asset_bars_key_date
+                ON asset_bars_cache(asset_key, trade_date);
             """
         )
         _ensure_columns(conn)
@@ -835,3 +846,53 @@ def valuation_daily_coverage() -> dict[str, Any]:
         "earliest": days[-1]["trade_date"] if days else "",
         "days": days,
     }
+
+
+def get_cached_asset_bars(
+    asset_key: str,
+    max_age_sec: int = 3600,
+    stale_ok: bool = False,
+) -> list[dict[str, Any]]:
+    """读取缓存的资产日线收盘价序列；未过期直接返回，网络异常时可用 stale_ok=True 兜底。"""
+    with get_conn() as conn:
+        meta = conn.execute(
+            "SELECT MAX(updated_at) AS ts FROM asset_bars_cache WHERE asset_key = ?",
+            (asset_key,),
+        ).fetchone()
+        if not meta or not meta["ts"]:
+            return []
+        if not stale_ok and max_age_sec > 0:
+            try:
+                updated_dt = datetime.strptime(str(meta["ts"])[:19], "%Y-%m-%d %H:%M:%S")
+                if (datetime.now() - updated_dt).total_seconds() > max_age_sec:
+                    return []
+            except ValueError:
+                return []
+        rows = conn.execute(
+            "SELECT trade_date, close FROM asset_bars_cache WHERE asset_key = ? ORDER BY trade_date",
+            (asset_key,),
+        ).fetchall()
+    return [{"trade_date": str(r["trade_date"])[:10], "close": float(r["close"])} for r in rows]
+
+
+def save_cached_asset_bars(asset_key: str, rows: list[dict[str, Any]]) -> None:
+    """将资产日线收盘价序列写入缓存表。"""
+    if not rows:
+        return
+    ts = now_iso()
+    payload = [
+        (asset_key, str(r["trade_date"])[:10], float(r["close"]), ts)
+        for r in rows
+        if r.get("trade_date") and r.get("close") is not None and float(r["close"]) > 0
+    ]
+    if not payload:
+        return
+    with get_conn() as conn:
+        conn.execute("DELETE FROM asset_bars_cache WHERE asset_key = ?", (asset_key,))
+        conn.executemany(
+            """
+            INSERT INTO asset_bars_cache (asset_key, trade_date, close, updated_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            payload,
+        )

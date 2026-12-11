@@ -10,6 +10,8 @@ from __future__ import annotations
 from statistics import median, pstdev
 from typing import Any
 
+import re
+
 METHOD_LABELS = {
     "dcf": "两阶段 DCF",
     "pe_hist": "PE 历史中枢",
@@ -422,5 +424,188 @@ def analyze_methods(
             "pe_peer": pe_peer,
             "pb_center": round(pb_center, 2) if pb_center else None,
             "ps_center": round(ps_center, 2) if ps_center else None,
+        },
+    }
+
+
+_FINANCIAL_NAME_RE = re.compile(
+    r"(银行|保险|证券|期货|信托|多元金融|平安|人寿|太保|新华|招行|工行|建行|农行|中行|交行|邮储|中信|华泰|国泰|海通|广发|兴业)"
+)
+
+
+def check_dcf_applicability(
+    stock_meta: dict[str, Any] | None,
+    financials: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """检测 DCF 估值适用性边界：金融股（银行/保险/券商）或近 3 年平均经营现金流为负时弹出警示。"""
+    meta = stock_meta or {}
+    text = " ".join(
+        str(meta.get(k) or "")
+        for k in ("name", "industry_sub", "sector_name", "sector_id")
+    )
+    warnings: list[str] = []
+
+    is_financial = bool(_FINANCIAL_NAME_RE.search(text))
+    if not is_financial and financials:
+        debt = _num(financials[0].get("debt_ratio"))
+        if debt is not None and debt >= 88.0 and any(w in text for w in ("金融", "保", "银")):
+            is_financial = True
+
+    if is_financial:
+        warnings.append("标的属于金融行业（银行/保险/券商），资本结构与现金流口径特殊")
+
+    # 取最近 3 个年报或最近 3 期经营现金流均值
+    annual = [f for f in financials if str(f.get("report_date", "")).endswith("-12-31")]
+    sample_fins = annual[:3] if len(annual) >= 2 else financials[:3]
+    ocf_vals = [_num(f.get("ocf")) for f in sample_fins]
+    ocf_valid = [v for v in ocf_vals if v is not None]
+    avg_ocf_negative = bool(ocf_valid and (sum(ocf_valid) / len(ocf_valid)) <= 0)
+    if avg_ocf_negative:
+        warnings.append("近 3 期平均经营性现金流为负或非正")
+
+    applicable = not warnings
+    reason = (
+        "DCF 模型对该类标的适用性受限，建议参考 PB-ROE 或相对估值模型（已保留参数推演仅供参考）"
+        if not applicable
+        else "适用自由现金流折现模型"
+    )
+    return {
+        "applicable": applicable,
+        "is_financial": is_financial,
+        "negative_fcf": avg_ocf_negative,
+        "warnings": warnings,
+        "reason": reason,
+        "recommendation": "建议参考 PB-ROE 或相对估值",
+    }
+
+
+def compute_interactive_dcf(
+    bars: list[dict[str, Any]],
+    financials: list[dict[str, Any]],
+    valuation: dict[str, Any] | None,
+    stock_meta: dict[str, Any] | None = None,
+    growth_pct: float | None = None,
+    wacc_pct: float | None = None,
+    terminal_g_pct: float = 2.5,
+) -> dict[str, Any]:
+    """交互式两阶段 DCF 模型 + WACC × 永续增长率(g) 二维敏感性热力图数据。"""
+    applicability = check_dcf_applicability(stock_meta, financials)
+
+    latest_bar = bars[-1] if bars else {}
+    current_price = _num(latest_bar.get("close")) or _num((valuation or {}).get("current_price"))
+    pe_ttm = _num(latest_bar.get("pe_ttm")) or _num((valuation or {}).get("pe_ttm"))
+
+    eps = round(current_price / pe_ttm, 4) if (current_price and pe_ttm and pe_ttm > 0) else None
+    if eps is None and financials:
+        eps = _num(financials[0].get("eps"))
+
+    ocf_ps = None
+    if financials:
+        f0 = financials[0]
+        ocf = _num(f0.get("ocf"))
+        shares = _num(f0.get("total_shares"))
+        if ocf is not None and shares and shares > 0:
+            ocf_ps = ocf / shares
+
+    # 自由现金流估算：若 OCF 为正则融合 EPS*0.85 平滑营运资本波动；若适用性受限仍允许给出参考值或提示
+    fcf_ps = None
+    if eps and eps > 0:
+        base_cf = eps * 0.85
+        if ocf_ps and ocf_ps > 0:
+            fcf_ps = round(0.7 * base_cf + 0.3 * min(ocf_ps, eps * 2.2), 4)
+        else:
+            fcf_ps = round(base_cf, 4)
+    elif ocf_ps and ocf_ps > 0:
+        fcf_ps = round(ocf_ps, 4)
+
+    bd = (valuation or {}).get("breakdown") or {}
+    default_g = _num(bd.get("effective_growth_pct")) or _num((valuation or {}).get("base_growth_pct")) or 10.0
+    default_wacc = _num(bd.get("discount_rate_pct")) or 9.5
+
+    g_use = round(_clip(growth_pct if growth_pct is not None else default_g, -10.0, 35.0), 2)
+    wacc_use = round(_clip(wacc_pct if wacc_pct is not None else default_wacc, 5.0, 18.0), 2)
+    tg_use = round(_clip(terminal_g_pct, 0.5, 6.0), 2)
+
+    if not fcf_ps or fcf_ps <= 0:
+        return {
+            "available": False,
+            "applicability": applicability,
+            "current_price": round(current_price, 2) if current_price else None,
+            "params": {"growth_pct": g_use, "wacc_pct": wacc_use, "terminal_g_pct": tg_use, "fcf_per_share": None},
+            "reason": "当前缺少正向自由现金流/盈利基准，无法进行有意义的 DCF 贴现计算",
+        }
+
+    if wacc_use <= tg_use + 0.5:
+        return {
+            "available": False,
+            "applicability": applicability,
+            "current_price": round(current_price, 2) if current_price else None,
+            "params": {"growth_pct": g_use, "wacc_pct": wacc_use, "terminal_g_pct": tg_use, "fcf_per_share": round(fcf_ps, 3)},
+            "reason": f"折现率 WACC（{wacc_use:.1f}%）必须大于永续增长率 g（{tg_use:.1f}%）至少 0.5 个百分点",
+        }
+
+    # 显性 5 年现金流路径与终值计算
+    r = wacc_use / 100.0
+    gt = tg_use / 100.0
+    g = g_use / 100.0
+    cf = fcf_ps
+    pv_5y = 0.0
+    projections = []
+    for yr in range(1, 6):
+        yr_g = g * (1.0 - (yr - 1) * 0.12) + gt * ((yr - 1) * 0.12)
+        cf *= 1.0 + yr_g
+        pv = cf / ((1.0 + r) ** yr)
+        pv_5y += pv
+        projections.append(
+            {
+                "year": f"Y+{yr}",
+                "growth_pct": round(yr_g * 100.0, 2),
+                "fcf_per_share": round(cf, 3),
+                "pv_per_share": round(pv, 3),
+            }
+        )
+    tv = cf * (1.0 + gt) / (r - gt)
+    pv_tv = tv / ((1.0 + r) ** 5)
+    intrinsic_value = round(pv_5y + pv_tv, 2)
+    margin_pct = round((intrinsic_value / current_price - 1.0) * 100.0, 2) if current_price and current_price > 0 else None
+
+    # 二维敏感性矩阵：纵轴 WACC（步长 0.5%），横轴永续增长率 g（步长 0.5%）
+    wacc_axis = sorted({round(max(4.5, wacc_use + d), 1) for d in (-1.0, -0.5, 0.0, 0.5, 1.0)})
+    tg_axis = sorted({round(max(0.5, tg_use + d), 1) for d in (-1.0, -0.5, 0.0, 0.5, 1.0)})
+    price_matrix: list[list[float | None]] = []
+    margin_matrix: list[list[float | None]] = []
+    for w_i in wacc_axis:
+        p_row: list[float | None] = []
+        m_row: list[float | None] = []
+        for g_j in tg_axis:
+            val = _dcf_price(fcf_ps, g_use, w_i, terminal_pct=g_j)
+            p_v = round(val, 2) if val is not None else None
+            m_v = round((p_v / current_price - 1.0) * 100.0, 1) if (p_v and current_price and current_price > 0) else None
+            p_row.append(p_v)
+            m_row.append(m_v)
+        price_matrix.append(p_row)
+        margin_matrix.append(m_row)
+
+    return {
+        "available": True,
+        "applicability": applicability,
+        "current_price": round(current_price, 2) if current_price else None,
+        "intrinsic_value": intrinsic_value,
+        "margin_pct": margin_pct,
+        "pv_5y": round(pv_5y, 2),
+        "pv_terminal": round(pv_tv, 2),
+        "terminal_share_pct": round(pv_tv / intrinsic_value * 100.0, 1) if intrinsic_value > 0 else None,
+        "params": {
+            "growth_pct": g_use,
+            "wacc_pct": wacc_use,
+            "terminal_g_pct": tg_use,
+            "fcf_per_share": round(fcf_ps, 3),
+        },
+        "projections": projections,
+        "heatmap": {
+            "wacc_axis": wacc_axis,
+            "tg_axis": tg_axis,
+            "prices": price_matrix,
+            "margins": margin_matrix,
         },
     }

@@ -26,6 +26,7 @@ from app.ai.analyzer import (
     test_llm_connection,
 )
 from app.ai.explain import explain_stock
+from app.ai.mda_analyzer import analyze_mda_text
 from app.config import CONFIG
 from app.db import (
     count_deep_reads_today,
@@ -55,11 +56,17 @@ from app.db import (
 from app.engine.compare import build_sector_comparison
 from app.engine.conclusion import build_conclusion_card, context_from_bundle
 from app.engine.cycle import SectorRegime
-from app.engine.methods import analyze_methods
+from app.engine.dupont import compute_dupont
+from app.engine.methods import analyze_methods, compute_interactive_dcf
 from app.engine.portfolio import build_portfolio
+from app.engine.portfolio_metrics import compute_portfolio_diagnostics, normalize_weights
+from app.engine.portfolio_optimizer import run_portfolio_optimization
 from app.engine.rank import attach_rank
 from app.engine.risk import assess_stock_risk
+from app.engine.stress_testing import run_stress_tests
 from app.engine.valuation import compute_valuation
+from app.engine.valuation_bands import compute_valuation_bands
+from app.fetchers.asset_data import fetch_aligned_prices
 from app.fetchers.sources import rematch_news_pool, run_news_sources, source_health_report
 from app.fetchers.common import normalize_symbol
 from app.fetchers.market_data import list_baostock_industries
@@ -107,6 +114,9 @@ _LOCAL_HOSTS = {"127.0.0.1", "::1", "localhost", ""}
 _READONLY_POST_ALLOW = (
     "/simulate",
     "/explain/",
+    "/dcf",
+    "/mda-insight",
+    "/api/portfolio-lab/",
     "/api/settings/llm/test",
     "/api/sectors/preview",
     "/api/sectors/auto",
@@ -183,6 +193,17 @@ class SimulateRequest(BaseModel):
     growth_pct: float | None = None
     discount_rate_pct: float | None = None
     pe_mult: float | None = None
+
+
+class DcfRequest(BaseModel):
+    growth_pct: float | None = None
+    wacc_pct: float | None = None
+    terminal_g_pct: float = 2.5
+
+
+class MdaInsightRequest(BaseModel):
+    text: str = ""
+    use_mock: bool = False
 
 
 class LLMSettingsRequest(BaseModel):
@@ -1057,6 +1078,98 @@ def api_explain(symbol: str, force: bool = False) -> dict[str, Any]:
     return explain_stock(normalize_symbol(symbol), ctx, card, force=force)
 
 
+def _load_stock_meta(sym: str) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            """
+            SELECT st.*, sc.name AS sector_name, sc.valuation_template
+            FROM stocks st
+            JOIN sectors sc ON sc.id = st.sector_id
+            WHERE st.symbol = ?
+            """,
+            (sym,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail=f"未找到股票 {sym}")
+    return dict(row)
+
+
+@app.get("/api/stocks/{symbol}/dupont")
+def api_stock_dupont(symbol: str, years: int = Query(default=5, ge=3, le=10)) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    st = _load_stock_meta(sym)
+    fins = _load_financials(sym, limit=24)
+    out = compute_dupont(fins, years=years)
+    out["symbol"] = sym
+    out["name"] = st["name"]
+    return out
+
+
+@app.get("/api/stocks/{symbol}/bands")
+def api_stock_bands(symbol: str, years: int = Query(default=5, ge=1, le=10)) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    st = _load_stock_meta(sym)
+    bars = _load_bars(sym)
+    out = compute_valuation_bands(bars, years=years)
+    out["symbol"] = sym
+    out["name"] = st["name"]
+    return out
+
+
+@app.post("/api/stocks/{symbol}/dcf")
+def api_stock_dcf(symbol: str, req: DcfRequest) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    st = _load_stock_meta(sym)
+    bars = _load_bars(sym, limit=260)
+    fins = _load_financials(sym, limit=16)
+    with get_conn() as conn:
+        val_row = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (sym,)).fetchone()
+    valuation = dict(val_row) if val_row else None
+    if valuation:
+        valuation["breakdown"] = json.loads(valuation.pop("breakdown_json") or "{}")
+    out = compute_interactive_dcf(
+        bars=bars,
+        financials=fins,
+        valuation=valuation,
+        stock_meta=st,
+        growth_pct=req.growth_pct,
+        wacc_pct=req.wacc_pct,
+        terminal_g_pct=req.terminal_g_pct,
+    )
+    out["symbol"] = sym
+    out["name"] = st["name"]
+    return out
+
+
+@app.post("/api/stocks/{symbol}/mda-insight")
+def api_stock_mda_insight(symbol: str, req: MdaInsightRequest) -> dict[str, Any]:
+    sym = normalize_symbol(symbol)
+    st = _load_stock_meta(sym)
+    fins = _load_financials(sym, limit=8)
+    with get_conn() as conn:
+        val_row = conn.execute("SELECT * FROM valuations WHERE symbol = ?", (sym,)).fetchone()
+        ev_rows = conn.execute(
+            """
+            SELECT title, published_at, event_type, ai_sentiment, ai_summary
+            FROM public_events
+            WHERE symbol = ? OR (symbol IS NULL AND sector_id = ?)
+            ORDER BY published_at DESC LIMIT 8
+            """,
+            (sym, st["sector_id"]),
+        ).fetchall()
+    valuation = dict(val_row) if val_row else None
+    events = [dict(r) for r in ev_rows]
+    return analyze_mda_text(
+        symbol=sym,
+        stock_name=st["name"],
+        text=req.text,
+        use_mock=req.use_mock,
+        financials=fins,
+        valuation=valuation,
+        events=events,
+    )
+
+
 @app.post("/api/stocks/{symbol}/simulate")
 def api_simulate_valuation(symbol: str, req: SimulateRequest) -> dict[str, Any]:
     sym = normalize_symbol(symbol)
@@ -1725,3 +1838,192 @@ def api_portfolio_delete(symbol: str) -> dict[str, Any]:
 def api_portfolio_cash(req: CashRequest) -> dict[str, Any]:
     set_portfolio_cash(req.amount)
     return {"ok": True, "cash": req.amount}
+
+
+# ── 智能资产配置与组合风控诊断实验室 (Portfolio Risk Lab) ───────────────
+
+class LabAssetItem(BaseModel):
+    symbol: str = Field(..., min_length=1)
+    weight: float = Field(ge=0.0)
+
+
+class BlViewItem(BaseModel):
+    type: str = Field(default="absolute", pattern="^(absolute|relative)$")
+    asset: str = ""
+    asset_a: str = ""
+    asset_b: str = ""
+    expected_return_pct: float = 0.0
+    confidence_pct: float = Field(default=65.0, ge=5.0, le=99.0)
+
+
+class PortfolioLabAnalyzeRequest(BaseModel):
+    assets: list[LabAssetItem] = Field(..., min_length=1)
+    start_date: str = "2020-01-01"
+    end_date: str = Field(default_factory=lambda: date.today().isoformat())
+    benchmark: str = "000300"
+    risk_free_pct: float = Field(default=2.0, ge=0.0, le=15.0)
+
+
+class PortfolioLabOptimizeRequest(PortfolioLabAnalyzeRequest):
+    max_weight_pct: float = Field(default=40.0, ge=10.0, le=100.0)
+    use_ledoit_wolf: bool = True
+    bl_views: list[BlViewItem] = Field(default_factory=list)
+
+
+class PortfolioLabStressRequest(BaseModel):
+    assets: list[LabAssetItem] = Field(..., min_length=1)
+    start_date: str = "2020-01-01"
+    end_date: str = Field(default_factory=lambda: date.today().isoformat())
+    benchmark: str = "000300"
+    risk_free_pct: float = Field(default=2.0, ge=0.0, le=15.0)
+    max_weight_pct: float = Field(default=40.0, ge=10.0, le=100.0)
+    use_ledoit_wolf: bool = True
+
+
+PORTFOLIO_TEMPLATES: dict[str, dict[str, Any]] = {
+    "all_weather": {
+        "id": "all_weather",
+        "name": "模板A：全天候股债黄金配置",
+        "description": "跨大类资产低相关性均衡组合：A股核心宽基 + 十年期国债 + 黄金 + 纳指科技",
+        "benchmark": "000300",
+        "assets": [
+            {"symbol": "510300", "name": "沪深300ETF", "weight": 30.0},
+            {"symbol": "511010", "name": "国债ETF", "weight": 40.0},
+            {"symbol": "518880", "name": "黄金ETF", "weight": 15.0},
+            {"symbol": "513100", "name": "纳指ETF", "weight": 15.0},
+        ],
+    },
+    "tech_growth": {
+        "id": "tech_growth",
+        "name": "模板B：高弹性科技成长组合",
+        "description": "聚焦新能源电池、AI 算力光模块与半导体设备的高贝塔成长赛道",
+        "benchmark": "399006",
+        "assets": [
+            {"symbol": "300750", "name": "宁德时代", "weight": 30.0},
+            {"symbol": "601138", "name": "工业富联", "weight": 25.0},
+            {"symbol": "300308", "name": "中际旭创", "weight": 25.0},
+            {"symbol": "002371", "name": "北方华创", "weight": 20.0},
+        ],
+    },
+}
+
+
+def _dedup_and_weight(assets: list[LabAssetItem]) -> tuple[list[str], dict[str, float]]:
+    merged: dict[str, float] = {}
+    order: list[str] = []
+    for item in assets:
+        digits = re.sub(r"\D", "", item.symbol or "")
+        key = digits if len(digits) == 6 else item.symbol.strip()
+        if key not in merged:
+            merged[key] = 0.0
+            order.append(key)
+        merged[key] += max(0.0, float(item.weight))
+    if not order:
+        raise ValueError("请至少添加一个有效的资产代码")
+    return order, merged
+
+
+@app.get("/api/portfolio-lab/templates")
+def api_portfolio_lab_templates() -> dict[str, Any]:
+    return {
+        "templates": list(PORTFOLIO_TEMPLATES.values()),
+        "benchmarks": [
+            {"code": "000300", "name": "沪深300指数"},
+            {"code": "000905", "name": "中证500指数"},
+            {"code": "399006", "name": "创业板指"},
+            {"code": "000001", "name": "上证指数"},
+        ],
+    }
+
+
+@app.post("/api/portfolio-lab/analyze")
+def api_portfolio_lab_analyze(req: PortfolioLabAnalyzeRequest) -> dict[str, Any]:
+    try:
+        raw_syms, raw_w = _dedup_and_weight(req.assets)
+        aligned = fetch_aligned_prices(raw_syms, req.start_date, req.end_date, benchmark=req.benchmark)
+        norm_w = normalize_weights(raw_w, list(aligned["prices_df"].columns))
+        diag = compute_portfolio_diagnostics(
+            prices_df=aligned["prices_df"],
+            weights=norm_w,
+            benchmark_series=aligned["benchmark_series"],
+            risk_free_rate=req.risk_free_pct / 100.0,
+            names=aligned["names"],
+            benchmark_name=aligned["benchmark_name"] or req.benchmark,
+        )
+        diag["coverage"] = aligned["coverage"]
+        diag["aligned_start"] = aligned["aligned_start"]
+        diag["aligned_end"] = aligned["aligned_end"]
+        diag["aligned_days"] = aligned["aligned_days"]
+        return diag
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"组合分析计算异常：{exc}") from exc
+
+
+@app.post("/api/portfolio-lab/optimize")
+def api_portfolio_lab_optimize(req: PortfolioLabOptimizeRequest) -> dict[str, Any]:
+    try:
+        raw_syms, raw_w = _dedup_and_weight(req.assets)
+        aligned = fetch_aligned_prices(raw_syms, req.start_date, req.end_date, benchmark=req.benchmark)
+        norm_w = normalize_weights(raw_w, list(aligned["prices_df"].columns))
+        views_payload = [
+            {
+                "type": v.type,
+                "asset": re.sub(r"\D", "", v.asset) or v.asset,
+                "asset_a": re.sub(r"\D", "", v.asset_a) or v.asset_a,
+                "asset_b": re.sub(r"\D", "", v.asset_b) or v.asset_b,
+                "expected_return": v.expected_return_pct / 100.0,
+                "confidence": v.confidence_pct / 100.0,
+            }
+            for v in req.bl_views
+        ]
+        opt = run_portfolio_optimization(
+            prices_df=aligned["prices_df"],
+            current_weights=norm_w,
+            risk_free_rate=req.risk_free_pct / 100.0,
+            max_weight=req.max_weight_pct / 100.0,
+            use_ledoit_wolf=req.use_ledoit_wolf,
+            bl_views=views_payload,
+            names=aligned["names"],
+        )
+        opt["aligned_start"] = aligned["aligned_start"]
+        opt["aligned_end"] = aligned["aligned_end"]
+        opt["aligned_days"] = aligned["aligned_days"]
+        return opt
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"组合优化求解异常：{exc}") from exc
+
+
+@app.post("/api/portfolio-lab/stress-test")
+def api_portfolio_lab_stress(req: PortfolioLabStressRequest) -> dict[str, Any]:
+    try:
+        raw_syms, raw_w = _dedup_and_weight(req.assets)
+        aligned = fetch_aligned_prices(raw_syms, req.start_date, req.end_date, benchmark=req.benchmark)
+        norm_w = normalize_weights(raw_w, list(aligned["prices_df"].columns))
+        # 先在用户回测窗口上算出 Risk Parity 最优权重，再到历史极端情景窗口检验抗跌性
+        opt = run_portfolio_optimization(
+            prices_df=aligned["prices_df"],
+            current_weights=norm_w,
+            risk_free_rate=req.risk_free_pct / 100.0,
+            max_weight=req.max_weight_pct / 100.0,
+            use_ledoit_wolf=req.use_ledoit_wolf,
+            names=aligned["names"],
+            n_sim=200,
+        )
+        rp_w = opt["weights_raw"]["risk_parity"]
+        stress = run_stress_tests(
+            full_prices_map=aligned["full_series_map"],
+            current_weights=norm_w,
+            rp_weights=rp_w,
+            benchmark_series=aligned["benchmark_full"],
+            asset_names=aligned["names"],
+            benchmark_name=aligned["benchmark_name"] or req.benchmark,
+        )
+        return stress
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"压力测试计算异常：{exc}") from exc
