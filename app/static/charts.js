@@ -5,26 +5,27 @@
 (function (global) {
   const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
   const PALETTE = {
-    blue: "#1d4ed8",
-    sky: "#0284c7",
-    green: "#059669",
-    amber: "#d97706",
-    red: "#dc2626",
-    purple: "#7c3aed",
+    blue: "#1e40af",
+    sky: "#0369a1",
+    green: "#047857",
+    amber: "#b45309",
+    red: "#b91c1c",
+    purple: "#6d28d9",
     slate: "#475569",
-    muted: "#94a3b8",
-    grid: "#e2e8f0",
+    muted: "#64748b",
+    grid: "#eef2f6",
   };
 
   function baseLayout(extra) {
     return Object.assign(
       {
-        font: { family: FONT, size: 12, color: "#0f172a" },
+        font: { family: FONT, size: 12, color: "#0b1324" },
         paper_bgcolor: "#ffffff",
         plot_bgcolor: "#ffffff",
         hovermode: "x unified",
+        hoverlabel: { bgcolor: "#0b1324", bordercolor: "#0b1324", font: { color: "#f8fafc", size: 12 } },
         margin: { l: 54, r: 46, t: 38, b: 42 },
-        legend: { orientation: "h", y: -0.22, x: 0.5, xanchor: "center", font: { size: 11 } },
+        legend: { orientation: "h", y: -0.22, x: 0.5, xanchor: "center", font: { size: 11.5 } },
       },
       extra || {}
     );

@@ -483,9 +483,9 @@
           <td>${fmt(r.current_pct, 1, "%")}</td>
           <td>${fmt(r.max_sharpe_pct, 1, "%")}</td>
           <td>${fmt(r.min_var_pct, 1, "%")}</td>
-          <td><strong>${fmt(r.risk_parity_pct, 1, "%")}</strong> <span style="color:${dRp >= 0 ? "var(--green)" : "var(--red)"};font-size:11px;">(${dRp >= 0 ? "+" : ""}${fmt(dRp, 1)}%)</span></td>
+          <td><strong>${fmt(r.risk_parity_pct, 1, "%")}</strong> <span style="color:${dRp >= 0 ? "var(--green)" : "var(--red)"};font-size:12px;">(${dRp >= 0 ? "+" : ""}${fmt(dRp, 1)}%)</span></td>
           <td>${fmt(r.rp_trc_pct, 1, "%")}</td>
-          <td><strong>${fmt(r.black_litterman_pct, 1, "%")}</strong> <span style="color:${dBl >= 0 ? "var(--green)" : "var(--red)"};font-size:11px;">(${dBl >= 0 ? "+" : ""}${fmt(dBl, 1)}%)</span></td>
+          <td><strong>${fmt(r.black_litterman_pct, 1, "%")}</strong> <span style="color:${dBl >= 0 ? "var(--green)" : "var(--red)"};font-size:12px;">(${dBl >= 0 ? "+" : ""}${fmt(dBl, 1)}%)</span></td>
           <td>${fmt(r.bl_prior_ret_pct, 1, "%")} → <b>${fmt(r.bl_post_ret_pct, 1, "%")}</b></td>
         </tr>`;
       })
