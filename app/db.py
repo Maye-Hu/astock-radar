@@ -765,6 +765,24 @@ def valuation_daily_dates(limit: int = 30) -> list[str]:
     return [r["trade_date"] for r in rows]
 
 
+def valuation_daily_reliable_dates(limit: int = 30, min_ratio: float = 0.5) -> list[str]:
+    """返回全池覆盖率达标的快照日期（过滤因单只股直查产生的稀疏尾日，避免今日速览与归因退化成孤立几只股）。"""
+    with get_conn() as conn:
+        rows = conn.execute(
+            "SELECT trade_date, COUNT(*) AS n FROM valuation_daily "
+            "GROUP BY trade_date ORDER BY trade_date DESC LIMIT ?",
+            (max(int(limit) * 2, 60),),
+        ).fetchall()
+    if not rows:
+        return []
+    peak = max(int(r["n"]) for r in rows)
+    threshold = max(3, int(peak * min_ratio)) if peak >= 4 else 1
+    reliable = [str(r["trade_date"])[:10] for r in rows if int(r["n"]) >= threshold]
+    if not reliable:
+        return [str(r["trade_date"])[:10] for r in rows[: int(limit)]]
+    return reliable[: int(limit)]
+
+
 def valuation_daily_series(symbol: str, limit: int = 60) -> list[dict[str, Any]]:
     with get_conn() as conn:
         rows = conn.execute(

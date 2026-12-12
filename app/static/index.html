@@ -699,7 +699,7 @@
               <strong style="font-size:12px;">资产池与初始权重（支持 A 股 / 场内 ETF）</strong>
               <div class="toolbar">
                 <button class="mini" onclick="PortfolioLab.addAssetRow()">+ 添加资产</button>
-                <button class="mini" onclick="PortfolioLab.normalizeAssetWeights()">一键归一化</button>
+                <button class="mini" id="labNormBtn" onclick="PortfolioLab.normalizeAssetWeights()">一键归一化</button>
               </div>
             </div>
             <div class="mini-wrap">
@@ -815,7 +815,19 @@
     <div class="kpis" id="riskKpis"></div>
     <div class="card">
       <div class="card-header">
-        <strong>风险体检排行（含低估值陷阱识别）</strong>
+        <div class="toolbar">
+          <strong>风险体检全池排行（含低估值陷阱识别）</strong>
+          <select id="riskGradeFilter" onchange="renderRiskTable()">
+            <option value="">全部等级</option>
+            <option value="high">高风险 (≥60分)</option>
+            <option value="medium">中风险 (30~59分)</option>
+            <option value="low">低风险 (&lt;30分)</option>
+          </select>
+          <select id="riskSortOrder" onchange="renderRiskTable()">
+            <option value="desc">风险分从高到低</option>
+            <option value="asc">风险分从低到高（先看安全标的）</option>
+          </select>
+        </div>
         <button onclick="loadRisk()">重新体检</button>
       </div>
       <div class="table-wrap">
@@ -2036,10 +2048,10 @@
   function renderDailyAttribution(a, winDays) {
     const box = document.getElementById("dailyAttr");
     if (!box) return;
-    const realDays = a.days || winDays || 30;
-    const winTxt = realDays <= 8 ? "一周" : realDays >= 60 ? "一季" : "一月";
+    const realDays = (a && a.days) || winDays || 30;
+    const unitTxt = realDays <= 8 ? "周" : realDays >= 60 ? "季" : "月";
     const titleEl = document.getElementById("attrTitle");
-    if (titleEl) titleEl.textContent = `这一${winTxt}，估值为什么变了`;
+    if (titleEl) titleEl.textContent = `这一${unitTxt}，估值为什么变了`;
     if (!a || !a.rows || !a.rows.length) {
       box.innerHTML = `<div class="empty-hint">${(a && a.message) || "暂无归因数据，需要至少两个交易日的快照。"}</div>`;
       return;
@@ -2124,11 +2136,12 @@
     const delta = (first == null || last == null) ? null : last - first;
     const color = last == null ? "#94a3b8" : DAILY_COLOR(last);
     const sm = t.summary || {};
-    const winTxt = (sm.days || 30) <= 8 ? "一周" : (sm.days || 30) >= 60 ? "一季" : "一月";
+    const unitTxt = (sm.days || 30) <= 8 ? "周" : (sm.days || 30) >= 60 ? "季" : "月";
+    const winTxt = `一${unitTxt}`;
     const deltaTxt = delta == null ? "—"
-      : (Math.abs(delta) < 0.5 ? `一个${winTxt}整体几乎不动`
-        : (delta < 0 ? `一个${winTxt}整体更便宜 ${Math.abs(delta).toFixed(1)}pp`
-          : `一个${winTxt}整体更贵 ${delta.toFixed(1)}pp`));
+      : (Math.abs(delta) < 0.5 ? `这一${unitTxt}整体几乎不动`
+        : (delta < 0 ? `这一${unitTxt}整体更便宜 ${Math.abs(delta).toFixed(1)}pp`
+          : `这一${unitTxt}整体更贵 ${delta.toFixed(1)}pp`));
     const area = pts.length
       ? `${fx(pts[0][0]).toFixed(1)},${H - PAD} ${line} ${fx(pts[pts.length - 1][0]).toFixed(1)},${H - PAD}`
       : "";
@@ -2445,15 +2458,27 @@
   }
 
   // ================= 风险监测 =================
-  async function loadRisk() {
-    const d = await api("/api/risk/overview?limit=20");
-    const gc = d.grade_counts || {};
-    document.getElementById("riskKpis").innerHTML = `
-      <div class="kpi"><div class="label">已体检标的</div><div class="val">${d.count}</div><div class="hint">财务 / 估值 / 市场三维</div></div>
-      <div class="kpi"><div class="label">高风险标的</div><div class="val" style="color:var(--red)">${d.high_risk_count}</div><div class="hint">风险分 ≥ 60</div></div>
-      <div class="kpi"><div class="label">中风险标的</div><div class="val" style="color:var(--amber)">${gc.medium || 0}</div><div class="hint">需跟踪现金流与估值分位</div></div>
-      <div class="kpi"><div class="label">低风险标的</div><div class="val" style="color:var(--green)">${gc.low || 0}</div><div class="hint">财务与估值共振风险低</div></div>`;
-    document.getElementById("riskTbody").innerHTML = (d.items || []).map(r => `
+  let riskAllItems = [];
+
+  function setRiskFilter(grade) {
+    const sel = document.getElementById("riskGradeFilter");
+    if (sel) sel.value = grade || "";
+    renderRiskTable();
+  }
+
+  function renderRiskTable() {
+    const grade = document.getElementById("riskGradeFilter")?.value || "";
+    const order = document.getElementById("riskSortOrder")?.value || "desc";
+    let list = riskAllItems.slice();
+    if (grade) list = list.filter(x => x.risk_grade === grade);
+    list.sort((a, b) => order === "asc" ? (a.risk_score - b.risk_score) : (b.risk_score - a.risk_score));
+
+    document.querySelectorAll("#riskKpis .kpi[data-rgrade]").forEach(el => {
+      el.style.borderColor = (el.dataset.rgrade === grade) ? "var(--primary)" : "var(--border)";
+      el.style.background = (el.dataset.rgrade === grade) ? "var(--primary-soft)" : "var(--panel)";
+    });
+
+    document.getElementById("riskTbody").innerHTML = list.map(r => `
       <tr>
         <td><span class="rank-score">${fmt(r.risk_score, 0)}</span></td>
         <td><span class="badge ${r.risk_grade === 'high' ? 'b-red' : r.risk_grade === 'medium' ? 'b-amber' : 'b-green'}">${r.risk_grade_cn}</span></td>
@@ -2464,7 +2489,19 @@
         <td style="max-width:420px;white-space:normal;line-height:1.5;font-size:11px;color:#64748b;">${(r.top_flags || []).join("；") || "-"}</td>
         <td>${fmt(r.metrics.annual_vol_pct, 1)}%</td>
         <td>${fmt(r.metrics.max_drawdown_1y_pct, 1)}%</td>
-      </tr>`).join("") || `<tr><td colspan="9" class="empty-hint">暂无数据</td></tr>`;
+      </tr>`).join("") || `<tr><td colspan="9" class="empty-hint">该风险等级下暂无标的</td></tr>`;
+  }
+
+  async function loadRisk() {
+    const d = await api("/api/risk/overview?limit=200");
+    const gc = d.grade_counts || {};
+    riskAllItems = d.items || [];
+    document.getElementById("riskKpis").innerHTML = `
+      <div class="kpi" data-rgrade="" onclick="setRiskFilter('')" style="cursor:pointer;" title="点击查看全部标的"><div class="label">已体检标的 (点击查看全部)</div><div class="val">${d.count}</div><div class="hint">财务 / 估值 / 市场三维</div></div>
+      <div class="kpi" data-rgrade="high" onclick="setRiskFilter('high')" style="cursor:pointer;" title="点击只看高风险标的"><div class="label">高风险标的 (点击筛选)</div><div class="val" style="color:var(--red)">${d.high_risk_count}</div><div class="hint">风险分 ≥ 60</div></div>
+      <div class="kpi" data-rgrade="medium" onclick="setRiskFilter('medium')" style="cursor:pointer;" title="点击只看中风险标的"><div class="label">中风险标的 (点击筛选)</div><div class="val" style="color:var(--amber)">${gc.medium || 0}</div><div class="hint">需跟踪现金流与估值分位</div></div>
+      <div class="kpi" data-rgrade="low" onclick="setRiskFilter('low')" style="cursor:pointer;" title="点击只看低风险标的"><div class="label">低风险标的 (点击筛选)</div><div class="val" style="color:var(--green)">${gc.low || 0}</div><div class="hint">财务与估值共振风险低</div></div>`;
+    renderRiskTable();
   }
 
   // ================= 详情：多方法 / 敏感性 / 风险 =================

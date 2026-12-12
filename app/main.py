@@ -51,6 +51,7 @@ from app.db import (
     upsert_stock,
     valuation_daily_coverage,
     valuation_daily_dates,
+    valuation_daily_reliable_dates,
     valuation_daily_series,
 )
 from app.engine.compare import build_sector_comparison
@@ -427,18 +428,18 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
     - date：看哪一天，缺省最新；compare：跟哪天比，缺省上一个有快照的交易日。
     - 变化门槛：分位 0.5pp / 安全边际 1pp / 股价 0.5%，避免小数抖动刷屏。
     """
-    dates = valuation_daily_dates(60)
+    dates = valuation_daily_reliable_dates(60)
     if not dates:
         # 新部署 / 首次访问：线上库没有历史快照，先用 valuations 的最新值兜一条当日快照，
         # 否则页面永远是空的，第二天起才能积累出真实对比。
         try:
             seed_daily_from_latest(latest_trade_date(_today_str()))
-            dates = valuation_daily_dates(60)
+            dates = valuation_daily_reliable_dates(60)
         except Exception:  # noqa: BLE001 - 兜底失败就退回空态提示
             dates = []
     coverage = valuation_daily_coverage()
     # 只有一条快照 → 说明是新库，后台补最近 30 个交易日的历史（不阻塞本次请求）
-    if len(valuation_daily_dates(2)) < 2:
+    if len(valuation_daily_reliable_dates(2)) < 2:
         threading.Thread(target=_ensure_daily_history, daemon=True).start()
     if not dates:
         return {
@@ -655,36 +656,39 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
 def api_daily_trend(days: int = 30) -> dict[str, Any]:
     """近 N 个交易日的全池分位走势 + 每只票的分位轨迹（供 sparkline 与折线）。"""
     span = max(2, min(int(days), 240))
+    dates = sorted(valuation_daily_reliable_dates(span))
+    if not dates:
+        return {"dates": [], "avg_pe_pct": [], "cheap": [], "rich": [], "rows": []}
+    first, last = dates[0], dates[-1]
+    placeholders = ",".join("?" for _ in dates)
     with get_conn() as conn:
         day_rows = conn.execute(
-            """
+            f"""
             SELECT trade_date,
                    AVG(pe_pct) AS avg_pct,
                    COUNT(*) AS n,
                    SUM(CASE WHEN status IN ('undervalued', 'long_dated') THEN 1 ELSE 0 END) AS cheap,
                    SUM(CASE WHEN status = 'overvalued' THEN 1 ELSE 0 END) AS rich
             FROM valuation_daily
-            WHERE pe_pct IS NOT NULL
+            WHERE trade_date IN ({placeholders}) AND pe_pct IS NOT NULL
             GROUP BY trade_date
-            ORDER BY trade_date DESC
-            LIMIT ?
+            ORDER BY trade_date ASC
             """,
-            (span,),
+            dates,
         ).fetchall()
-        dates = sorted(str(r["trade_date"])[:10] for r in day_rows)
+        dates = [str(r["trade_date"])[:10] for r in day_rows]
         if not dates:
             return {"dates": [], "avg_pe_pct": [], "cheap": [], "rich": [], "rows": []}
 
-        first, last = dates[0], dates[-1]
         detail = conn.execute(
-            """
+            f"""
             SELECT v.symbol, v.trade_date, v.pe_pct, st.name, st.sector_id
             FROM valuation_daily v
             LEFT JOIN stocks st ON st.symbol = v.symbol
-            WHERE v.trade_date BETWEEN ? AND ? AND v.pe_pct IS NOT NULL
+            WHERE v.trade_date IN ({placeholders}) AND v.pe_pct IS NOT NULL
             ORDER BY v.symbol, v.trade_date
             """,
-            (first, last),
+            dates,
         ).fetchall()
         sectors = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM sectors")}
 
@@ -763,7 +767,7 @@ def api_daily_attribution(days: int = 30, limit: int = 12) -> dict[str, Any]:
     """
     span = max(2, min(int(days), 240))
     cap = max(1, min(int(limit), 40))
-    dates = sorted(valuation_daily_dates(span))
+    dates = sorted(valuation_daily_reliable_dates(span))
     if len(dates) < 2:
         return {"rows": [], "dates": [], "message": "快照不足两日，无法做归因。"}
     d0, d1 = dates[0], dates[-1]
@@ -1793,7 +1797,7 @@ def api_stock_methods(symbol: str) -> dict[str, Any]:
 
 
 @app.get("/api/risk/overview")
-def api_risk_overview(limit: int = 12) -> dict[str, Any]:
+def api_risk_overview(limit: int = 200) -> dict[str, Any]:
     stocks = list_stocks(include_filtered=True)
     bench = _benchmark_returns()
     items = []

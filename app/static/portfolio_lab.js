@@ -137,8 +137,9 @@
     const sum = labState.assets.reduce((acc, a) => acc + (Number(a.weight) || 0), 0);
     const el = document.getElementById("labWeightSum");
     if (!el) return;
-    const ok = Math.abs(sum - 100) <= 0.2;
-    el.innerHTML = `权重合计：<strong style="color:${ok ? "var(--green)" : "var(--amber)"}">${sum.toFixed(1)}%</strong> ${ok ? "✓" : "（未满100%，可点击一键归一化）"}`;
+    const ok = Math.abs(sum - 100) <= 0.05;
+    const hint = sum > 100.05 ? "（超过100%，点「一键归一化」自动按比例缩回）" : "（不足100%，点「一键归一化」自动按比例拉齐）";
+    el.innerHTML = `权重合计：<strong style="color:${ok ? "var(--green)" : "var(--amber)"}">${sum.toFixed(1)}%</strong> ${ok ? "✓" : hint}`;
   }
 
   function updateAsset(idx, field, val) {
@@ -167,14 +168,53 @@
   }
 
   function normalizeAssetWeights() {
+    // 先把输入框当前可见数值同步回状态，防止失焦前点击漏同步
+    const rows = document.querySelectorAll("#labAssetTbody tr");
+    rows.forEach((tr, idx) => {
+      const wInp = tr.querySelector('input[type="number"]');
+      if (wInp && labState.assets[idx]) {
+        labState.assets[idx].weight = Math.max(0, Number(wInp.value) || 0);
+      }
+    });
+
     const total = labState.assets.reduce((acc, a) => acc + Math.max(0, Number(a.weight) || 0), 0);
+    const btn = document.getElementById("labNormBtn");
+    const flashBtn = (txt) => {
+      if (!btn) return;
+      const old = "一键归一化";
+      btn.textContent = txt;
+      setTimeout(() => { btn.textContent = old; }, 1800);
+    };
+
+    if (Math.abs(total - 100) <= 0.05 && total > 0) {
+      renderAssetRows();
+      flashBtn("已是 100% ✓");
+      showLabInfo("当前资产权重合计已经是 100.0%，无需调整（修改任意权重后再点即可按比例拉齐）。");
+      return;
+    }
+
     if (total <= 0) {
-      const eq = Number((100 / labState.assets.length).toFixed(2));
-      labState.assets.forEach((a) => (a.weight = eq));
+      const base = Math.floor((10000 / labState.assets.length)) / 100;
+      labState.assets.forEach((a) => (a.weight = base));
+      const diff = Number((100 - labState.assets.reduce((s, a) => s + a.weight, 0)).toFixed(2));
+      if (labState.assets.length) labState.assets[labState.assets.length - 1].weight = Number((labState.assets[labState.assets.length - 1].weight + diff).toFixed(2));
     } else {
-      labState.assets.forEach((a) => (a.weight = Number(((Math.max(0, Number(a.weight) || 0) / total) * 100).toFixed(2))));
+      let lastPos = -1;
+      labState.assets.forEach((a, i) => {
+        const w = Math.max(0, Number(a.weight) || 0);
+        if (w > 0) lastPos = i;
+        a.weight = Number(((w / total) * 100).toFixed(2));
+      });
+      if (lastPos >= 0) {
+        const sumNow = labState.assets.reduce((s, a) => s + a.weight, 0);
+        const diff = Number((100 - sumNow).toFixed(2));
+        labState.assets[lastPos].weight = Number((labState.assets[lastPos].weight + diff).toFixed(2));
+      }
     }
     renderAssetRows();
+    flashBtn("已拉齐 100% ✓");
+    showLabInfo("已将资产权重按比例归一化为 100.0%，正在自动刷新组合诊断与优化结果...");
+    runAllLab();
   }
 
   function getPayload() {
