@@ -44,14 +44,21 @@ def _load_financials(symbol: str) -> list[dict[str, Any]]:
     return [dict(r) for r in rows]
 
 
-def _trade_dates(limit: int) -> list[str]:
+def _trade_dates(limit: int, min_ratio: float = 0.5) -> list[str]:
+    """返回覆盖率达标的历史交易日（过滤仅 1~2 只个股的稀疏尾日），按日期升序。"""
     with get_conn() as conn:
         rows = conn.execute(
             "SELECT trade_date, COUNT(*) AS n FROM daily_bars "
             "GROUP BY trade_date ORDER BY trade_date DESC LIMIT ?",
-            (limit,),
+            (max(int(limit) * 2, 120),),
         ).fetchall()
-    return sorted(str(r["trade_date"])[:10] for r in rows)
+    if not rows:
+        return []
+    peak = max(int(r["n"]) for r in rows)
+    threshold = max(3, int(peak * min_ratio)) if peak >= 4 else 1
+    reliable = [str(r["trade_date"])[:10] for r in rows if int(r["n"]) >= threshold]
+    picked = reliable[: int(limit)] if reliable else [str(r["trade_date"])[:10] for r in rows[: int(limit)]]
+    return sorted(picked)
 
 
 def _cut_bars(bars: list[dict[str, Any]], day: str) -> list[dict[str, Any]]:
@@ -110,9 +117,11 @@ def backfill(days: int = 30, verbose: bool = False) -> int:
         for st in stocks:
             sym = st["symbol"]
             bars = _cut_bars(bars_map[sym], day)
-            day_bars[sym] = bars
-            if not bars:
+            # 严格校验：只有当天真实有日线才写入该日快照，禁止用旧价格前向填充伪造“持平”
+            if not bars or str(bars[-1].get("trade_date") or "")[:10] != day:
+                day_bars[sym] = []
                 continue
+            day_bars[sym] = bars
             last = bars[-1]
             b = buckets.setdefault(st["sector_id"], {"pe": [], "pb": [], "ps": []})
             for key, col in (("pe", "pe_ttm"), ("pb", "pb"), ("ps", "ps_ttm")):

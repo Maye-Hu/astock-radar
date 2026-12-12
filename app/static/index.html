@@ -496,6 +496,11 @@
     .mkpi .v { font-size: 16px; font-weight: 700; margin-top: 2px; }
     .info-banner { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; border-radius: 8px; padding: 8px 12px; font-size: 12px; margin-bottom: 10px; line-height: 1.6; }
     .warn-banner { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 8px; padding: 9px 12px; font-size: 12px; margin-bottom: 10px; line-height: 1.6; }
+    .market-banner { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-radius: 8px; padding: 8px 12px; font-size: 12px; margin: 8px 16px 4px; line-height: 1.55; }
+    .market-banner.mb-info { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e3a8a; }
+    .market-banner.mb-amber { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .market-banner.mb-green { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
+    .mb-badge { font-weight: 700; padding: 1px 7px; border-radius: 999px; background: rgba(255,255,255,0.72); border: 1px solid currentColor; font-size: 11px; white-space: nowrap; }
     .plotly-box { width: 100%; min-height: 220px; border: 1px solid var(--border); border-radius: 8px; background: #fff; margin-bottom: 10px; overflow: hidden; }
     .preset-strip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; }
     .preset-btn { background: #f8fafc; border: 1px solid #cbd5e1; color: #1e293b; font-size: 12px; padding: 4px 10px; border-radius: 999px; cursor: pointer; }
@@ -528,12 +533,14 @@
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
         <div class="toolbar">
-          <strong>今日估值速览</strong>
+          <strong>估值速览</strong>
+          <span id="dailyMarketBadge" class="badge b-gray" style="display:none;"></span>
           <select id="dailyDate" onchange="loadDaily()" style="width:130px;"></select>
           <span class="th-sub" id="dailyStamp"></span>
         </div>
         <button onclick="loadDaily(true)">刷新</button>
       </div>
+      <div id="dailyMarketBanner"></div>
       <div id="dailyNote" style="padding:0 16px 6px;font-size:12px;color:var(--muted);"></div>
       <div id="dailyKpis" style="padding:8px 16px 16px;display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:14px;"></div>
     </div>
@@ -541,7 +548,7 @@
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
         <strong>估值分位榜</strong>
-        <span class="th-sub">条越短越便宜 · 黑竖线为昨日位置 · 右侧绿=变便宜、红=变贵</span>
+        <span class="th-sub">条越短越便宜 · 黑竖线为上一交易日位置 · 右侧绿=变便宜、红=变贵</span>
       </div>
       <div id="dailyBars" style="padding:10px 16px 16px;"></div>
     </div>
@@ -563,7 +570,7 @@
 
     <div class="card">
       <div class="card-header">
-        <strong>今天和昨天比，变了什么</strong>
+        <strong id="dailyChangesTitle">最近两个交易日比，变了什么</strong>
         <span class="th-sub" id="dailyChgCount"></span>
       </div>
       <div id="dailyChanges" style="padding:6px 16px 16px;"></div>
@@ -2106,11 +2113,34 @@
     if (d.today) sel.value = d.today;
 
     document.getElementById("dailyStamp").textContent = d.today
-      ? `快照 ${d.today}${d.prev ? " · 对比 " + d.prev : (s.prev_source === "synthetic" ? " · 对比 昨收价" : "")}`
+      ? `最新交易日 ${d.today}${d.prev ? " · 对比上一交易日 " + d.prev : (s.prev_source === "synthetic" ? " · 对比 昨收价" : "")}`
       : "";
+    const ms = d.market_status || null;
+    const badgeEl = document.getElementById("dailyMarketBadge");
+    const bannerEl = document.getElementById("dailyMarketBanner");
+    if (badgeEl) {
+      if (ms && ms.badge) {
+        badgeEl.style.display = "inline-block";
+        badgeEl.className = `badge ${ms.tone === "amber" ? "b-amber" : (ms.tone === "green" ? "b-green" : "b-blue")}`;
+        badgeEl.textContent = ms.badge;
+      } else {
+        badgeEl.style.display = "none";
+      }
+    }
+    if (bannerEl) {
+      bannerEl.innerHTML = (ms && ms.headline)
+        ? `<div class="market-banner mb-${ms.tone || "info"}"><span class="mb-badge">${ms.badge || "市场状态"}</span><span>${ms.headline}</span></div>`
+        : "";
+    }
+    const chgTitleEl = document.getElementById("dailyChangesTitle");
+    if (chgTitleEl) {
+      chgTitleEl.textContent = (d.today && d.prev)
+        ? `${d.today} vs ${d.prev}，变了什么`
+        : (d.today ? `${d.today}，变了什么` : "最近两个交易日比，变了什么");
+    }
     document.getElementById("dailyNote").textContent = d.message || "";
 
-    const cards = [gaugeCard(s)];
+    const cards = [gaugeCard(s, d)];
     if (t && (t.dates || []).length > 1) cards.push(trendCard(t));
     cards.push(statusCard(s), changeCard(s, d));
     document.getElementById("dailyKpis").innerHTML = cards.join("");
@@ -2162,9 +2192,10 @@
     </div>`;
   }
 
-  function gaugeCard(s) {
+  function gaugeCard(s, d) {
     const pct = s.avg_pe_pct;
     const delta = s.avg_pe_pct_delta;
+    const prevLbl = (d && d.prev) ? d.prev : "上一交易日";
     const p = (pct == null) ? 0 : Math.max(0, Math.min(100, pct));
     const color = DAILY_COLOR(p);
     const r = 62, cx = 78, cy = 70;
@@ -2182,12 +2213,12 @@
       <text x="${cx + r - 4}" y="${cy + 18}" text-anchor="middle" font-size="8.5" fill="#94a3b8">贵</text>
     </svg>`;
     const deltaTxt = delta == null
-      ? "分位历史从今天开始积累，明天起这里会显示全池整体变便宜还是变贵。"
+      ? "分位历史从今天开始积累，下一交易日起会显示全池整体变便宜还是变贵。"
       : (Math.abs(delta) < 0.3
-        ? "与上一交易日基本持平"
+        ? `与上一交易日（${prevLbl}）基本持平`
         : (delta < 0
-          ? `较昨日整体更便宜 ${Math.abs(delta).toFixed(1)} 个百分点`
-          : `较昨日整体更贵 ${delta.toFixed(1)} 个百分点`));
+          ? `较上一交易日（${prevLbl}）整体更便宜 ${Math.abs(delta).toFixed(1)} 个百分点`
+          : `较上一交易日（${prevLbl}）整体更贵 ${delta.toFixed(1)} 个百分点`));
     return `<div class="daily-kpi">
       <div class="dk-title">全池平均估值分位 <span style="font-weight:700;color:${color}">${pct == null ? "" : DAILY_COLOR_NAME(p)}</span></div>
       ${svg}
@@ -2220,9 +2251,15 @@
   function changeCard(s, d) {
     const c = s.cheaper_count || 0, p = s.pricier_count || 0, f = s.unchanged_count || 0;
     const tot = Math.max(1, c + p + f);
-    const src = s.prev_source === "synthetic" ? "昨收价重算" : (d.prev ? d.prev + " 快照" : "");
+    const isLatestSnap = d && d.today && d.dates && d.today === d.dates[0];
+    const cmpTitle = isLatestSnap
+      ? "最新交易日 vs 上一交易日"
+      : (d && d.today ? `${d.today} vs ${d.prev || "上一日"}` : "最近两个交易日对比");
+    const src = s.prev_source === "synthetic"
+      ? `${d.today || ""} 对比 昨收价重算`
+      : (d.prev ? `${d.today || ""} 对比 ${d.prev}` : "");
     return `<div class="daily-kpi">
-      <div class="dk-title">今天 vs 昨天 <span>${src}</span></div>
+      <div class="dk-title">${cmpTitle} <span>${src}</span></div>
       <div class="split-bar">
         <div style="width:${c / tot * 100}%;background:#059669">${c || ""}</div>
         <div style="width:${f / tot * 100}%;background:#cbd5e1;color:#475569">${f || ""}</div>
@@ -2335,7 +2372,9 @@
     if (head) head.textContent = list.length ? `${list.length} 只有变化` : "";
     const box = document.getElementById("dailyChanges");
     if (!list.length) {
-      box.innerHTML = `<div class="empty-hint">与上一交易日相比，估值分位、安全边际、状态和目标价都没有越过显示阈值——这本身是个信息：今天没有新事件推动重估。</div>`;
+      const tLbl = (d && d.today) ? d.today : "该交易日";
+      const pLbl = (d && d.prev) ? d.prev : "上一交易日";
+      box.innerHTML = `<div class="empty-hint">${tLbl}与上一交易日（${pLbl}）相比，估值分位、安全边际、状态和目标价都没有越过显示阈值——市场整体波动极小或暂无新事件推动重估。</div>`;
       return;
     }
     box.innerHTML = `<div class="chg-scroll">` + list.map(c => {

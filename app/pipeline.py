@@ -18,6 +18,7 @@ from app.db import (
     count_deep_reads_today,
     get_conn,
     get_llm_settings,
+    latest_trade_date,
     list_sectors,
     now_iso,
     save_sector_cycles,
@@ -71,28 +72,16 @@ def _load_financials(symbol: str, limit: int | None = None) -> list[dict[str, An
     return [dict(r) for r in rows]
 
 
-_LATEST_TRADE_DATE: dict[str, str] = {}
-
-
 def _snapshot_date(bars: list[dict[str, Any]] | None = None) -> str:
-    """快照归属交易日 = 全库最新行情日。
+    """快照归属交易日 = 该标的自身最后一根日线的真实交易日（不再借用全库 MAX 日期前向填充）。
 
-    必须用"全市场最近交易日"而不是每只票自己最后一根 K 线：否则数据滞后或
-    新加入的票会被算成另一个日期，同一天被劈成两半，昨日对比就失效了。
-    周末/非交易日自然复用上一个交易日，重复计算只覆盖当天那一行。
+    若未传入日线，才回退到全库覆盖率达标的最新行情日。
     """
-    today = date.today().isoformat()
-    if _LATEST_TRADE_DATE.get("day") == today:
-        return _LATEST_TRADE_DATE["value"]
-    try:
-        with get_conn() as conn:
-            row = conn.execute("SELECT MAX(trade_date) AS d FROM daily_bars").fetchone()
-        value = str(row["d"])[:10] if row and row["d"] else today
-    except Exception:  # noqa: BLE001
-        value = today
-    _LATEST_TRADE_DATE["day"] = today
-    _LATEST_TRADE_DATE["value"] = value
-    return value
+    if bars:
+        bar_date = str(bars[-1].get("trade_date") or "")[:10]
+        if len(bar_date) == 10:
+            return bar_date
+    return latest_trade_date(date.today().isoformat())
 
 
 def _save_valuation(val: dict[str, Any], bars: list[dict[str, Any]] | None = None) -> None:

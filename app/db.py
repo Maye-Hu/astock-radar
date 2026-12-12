@@ -850,16 +850,49 @@ def seed_daily_from_latest(trade_date: str) -> int:
         return cur.rowcount or 0
 
 
-def latest_trade_date(fallback: str = "") -> str:
-    """全库最新行情日（没有行情数据时返回 fallback）。"""
+def latest_trade_date(fallback: str = "", min_ratio: float = 0.5) -> str:
+    """全库覆盖率达标的最新行情日（过滤仅少数几只股直查拉出的稀疏尾日）。"""
     try:
         with get_conn() as conn:
-            row = conn.execute("SELECT MAX(trade_date) AS d FROM daily_bars").fetchone()
-        if row and row["d"]:
-            return str(row["d"])[:10]
+            rows = conn.execute(
+                "SELECT trade_date, COUNT(*) AS n FROM daily_bars "
+                "GROUP BY trade_date ORDER BY trade_date DESC LIMIT 30"
+            ).fetchall()
+        if rows:
+            peak = max(int(r["n"]) for r in rows)
+            threshold = max(3, int(peak * min_ratio)) if peak >= 4 else 1
+            for r in rows:
+                if int(r["n"]) >= threshold:
+                    return str(r["trade_date"])[:10]
+            return str(rows[0]["trade_date"])[:10]
     except Exception:  # noqa: BLE001
         pass
     return fallback
+
+
+def count_stale_stocks_for_date(trade_date: str) -> int:
+    """统计跟踪池内最新日线早于 trade_date（或无日线）的标的数量。"""
+    if not trade_date:
+        return 0
+    try:
+        with get_conn() as conn:
+            row = conn.execute(
+                """
+                SELECT COUNT(*) AS cnt
+                FROM stocks st
+                LEFT JOIN (
+                    SELECT symbol, MAX(trade_date) AS max_dt
+                    FROM daily_bars
+                    GROUP BY symbol
+                ) b ON b.symbol = st.symbol
+                WHERE st.status IN ('active', 'filtered_out')
+                  AND (b.max_dt IS NULL OR substr(b.max_dt, 1, 10) < ?)
+                """,
+                (str(trade_date)[:10],),
+            ).fetchone()
+        return int(row["cnt"] or 0) if row else 0
+    except Exception:  # noqa: BLE001
+        return 0
 
 
 def valuation_daily_coverage() -> dict[str, Any]:

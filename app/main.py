@@ -30,6 +30,7 @@ from app.ai.mda_analyzer import analyze_mda_text
 from app.config import CONFIG
 from app.db import (
     count_deep_reads_today,
+    count_stale_stocks_for_date,
     delete_position,
     get_conn,
     get_portfolio_cash,
@@ -58,6 +59,7 @@ from app.engine.compare import build_sector_comparison
 from app.engine.conclusion import build_conclusion_card, context_from_bundle
 from app.engine.cycle import SectorRegime
 from app.engine.dupont import compute_dupont
+from app.engine.market_calendar import describe_market_status
 from app.engine.methods import analyze_methods, compute_interactive_dcf
 from app.engine.portfolio import build_portfolio
 from app.engine.portfolio_metrics import compute_portfolio_diagnostics, normalize_weights
@@ -450,6 +452,7 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
             "changes": [],
             "summary": {"total": 0},
             "coverage": coverage,
+            "market_status": describe_market_status(None, None),
             "message": "还没有每日快照。先在「个股雷达」里同步一次或点重算，今天就会落第一条。",
         }
 
@@ -631,6 +634,14 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
         ),
     }
 
+    stale_cnt = count_stale_stocks_for_date(today)
+    market_status = describe_market_status(
+        snapshot_date=today,
+        prev_date=prev,
+        stale_stock_count=stale_cnt,
+        total_stock_count=len(rows),
+    )
+
     return {
         "today": today,
         "prev": prev,
@@ -639,6 +650,7 @@ def api_daily(date: str | None = None, compare: str | None = None) -> dict[str, 
         "changes": changes[:40],
         "summary": summary,
         "coverage": coverage,
+        "market_status": market_status,
         "message": (
             ""
             if prev
