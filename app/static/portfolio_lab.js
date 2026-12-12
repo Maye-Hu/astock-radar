@@ -30,6 +30,10 @@
   async function initLab() {
     if (labState.initialized) return;
     labState.initialized = true;
+    const endEl = document.getElementById("labEndDate");
+    if (endEl) {
+      endEl.value = new Date().toISOString().slice(0, 10);
+    }
     try {
       const res = await global.api("/api/portfolio-lab/templates");
       labState.templates = res.templates || [];
@@ -119,7 +123,7 @@
       .map(
         (a, idx) => `
       <tr>
-        <td><input value="${a.symbol}" style="width:95px;" onchange="PortfolioLab.updateAsset(${idx}, 'symbol', this.value)" placeholder="如 510300" /></td>
+        <td><input value="${a.symbol}" style="width:95px;" onchange="PortfolioLab.updateAsset(${idx}, 'symbol', this.value)" placeholder="510300 / 110011" /></td>
         <td class="ta-meta" style="max-width:140px;">${a.name || "待识别"}</td>
         <td><input type="number" step="0.5" min="0" max="100" value="${a.weight}" style="width:82px;" oninput="PortfolioLab.updateAsset(${idx}, 'weight', this.value)" /> %</td>
         <td><button class="mini" onclick="PortfolioLab.removeAsset(${idx})">删除</button></td>
@@ -218,11 +222,12 @@
       btn.disabled = true;
       btn.textContent = "计算中...";
     }
-    showLabInfo("正在拉取对齐历史行情并求解风险指标、四模型权重及极端情景压力测试...");
+    showLabInfo("正在拉取对齐历史行情，并按序求解风控诊断、四模型权重与极端情景压力测试...");
     try {
       const payload = getPayload();
-      const [diag, opt, stress] = await Promise.all([
-        global.api("/api/portfolio-lab/analyze", { method: "POST", body: JSON.stringify(payload) }),
+      // 先单路完成价格拉取与缓存预热，再并行求解优化与压力测试，避免冷缓存并发重拉
+      const diag = await global.api("/api/portfolio-lab/analyze", { method: "POST", body: JSON.stringify(payload) });
+      const [opt, stress] = await Promise.all([
         payload.assets.length >= 2
           ? global.api("/api/portfolio-lab/optimize", { method: "POST", body: JSON.stringify(payload) })
           : Promise.resolve(null),
@@ -469,7 +474,13 @@
         <div id="labEfChart"></div>
       </div>
       <div class="card" style="margin-bottom:12px;">
-        <div class="card-header"><strong>多模型推荐权重 & 调仓建议对比</strong><span class="th-sub">含风险平价风险贡献率(TRC%)与 BL 先验→后验预期收益</span></div>
+        <div class="card-header">
+          <div class="toolbar">
+            <strong>多模型推荐权重 & 调仓建议对比</strong>
+            <span class="th-sub">含风险平价风险贡献率(TRC%)与 BL 先验→后验预期收益</span>
+          </div>
+          <button class="mini" id="copyRebalBtn" onclick="PortfolioLab.copyRebalanceSummary()">复制调仓建议</button>
+        </div>
         <div class="table-wrap">
           <table>
             <thead><tr><th>资产</th><th>当前权重</th><th>最大夏普 MVO</th><th>最小方差</th><th>风险平价 (vs当前)</th><th>RP 风险贡献</th><th>Black-Litterman</th><th>BL 预期收益(先→后)</th></tr></thead>
@@ -533,6 +544,30 @@
     global.StudioCharts.renderStressBarChart("labStressBarChart", st);
   }
 
+  async function copyRebalanceSummary() {
+    const opt = labState.optData;
+    if (!opt || !opt.rebalance_table) return;
+    const lines = [
+      `Quantamental Studio 调仓建议 (${opt.aligned_start || ""} ~ ${opt.aligned_end || ""})`,
+      "资产 | 代码 | 当前 | 最大夏普MVO | 最小方差 | 风险平价(调仓) | Black-Litterman",
+      ...opt.rebalance_table.map(
+        (r) =>
+          `${r.name} | ${r.symbol} | ${fmt(r.current_pct, 1)}% | ${fmt(r.max_sharpe_pct, 1)}% | ${fmt(r.min_var_pct, 1)}% | ${fmt(r.risk_parity_pct, 1)}% (${r.delta_rp_pct >= 0 ? "+" : ""}${fmt(r.delta_rp_pct, 1)}%) | ${fmt(r.black_litterman_pct, 1)}%`
+      ),
+    ];
+    try {
+      await navigator.clipboard.writeText(lines.join("\n"));
+      const btn = document.getElementById("copyRebalBtn");
+      if (btn) {
+        const old = btn.textContent;
+        btn.textContent = "已复制 ✓";
+        setTimeout(() => { btn.textContent = old; }, 1600);
+      }
+    } catch (e) {
+      showLabInfo("已生成调仓摘要（浏览器禁止剪贴板时可手动复制表格）");
+    }
+  }
+
   global.PortfolioLab = {
     initLab,
     applyTemplate,
@@ -544,6 +579,7 @@
     switchTab,
     runAllLab,
     rerunOptimizationOnly,
+    copyRebalanceSummary,
     updateBlView,
     addBlView,
     removeBlView,

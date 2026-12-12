@@ -106,7 +106,11 @@
           <div class="mkpi"><div class="l">资产负债率</div><div class="v">${fmtNum(k.debt_ratio_pct, 1, "%")}</div></div>
           <div class="mkpi"><div class="l">经营现金流/净利</div><div class="v" style="color:${(k.ocf_to_profit || 0) >= 0.8 ? "var(--green)" : "var(--amber)"}">${fmtNum(k.ocf_to_profit, 2, "x")}</div></div>
         </div>
-        <div class="info-banner"><span class="badge b-blue">${d.quality_label || ""}</span> ${d.driver_note || ""}</div>
+        <div class="info-banner">
+          <span class="badge b-blue">${d.quality_label || ""}</span>
+          <span class="badge b-gray">${d.data_caliber || "杜邦三因子"}</span>
+          ${d.driver_note || ""}
+        </div>
         <div id="dupontChartBox" class="plotly-box"></div>
         <div class="section-title">近 ${d.years} 年杜邦拆解明细</div>
         <div class="mini-wrap"><table class="mini-table">
@@ -196,13 +200,25 @@
       });
       const app = d.applicability || {};
       const p = d.params || {};
+      const ref = d.pb_roe_reference || {};
       const gVal = p.growth_pct ?? 10.0;
       const wVal = p.wacc_pct ?? 9.5;
       const tgVal = p.terminal_g_pct ?? 2.5;
 
       const warnHtml = !app.applicable
-        ? `<div class="warn-banner"><strong>⚠️ 模型边界提示：</strong>${app.reason}（${(app.warnings || []).join("；")}）</div>`
-        : "";
+        ? `<div class="warn-banner">
+             <strong>⚠️ 模型边界提示：</strong>${app.reason}（${(app.warnings || []).join("；")}）
+           </div>
+           <div class="range-box" style="border-left:4px solid var(--amber);">
+             <strong>📊 推荐替代估值锚：PB-ROE 与相对估值参考</strong>
+             <div class="mini-kpis" style="margin-top:8px;">
+               <div class="mkpi"><div class="l">当前 PB</div><div class="v">${fmtNum(ref.pb_now, 2, "x")}</div></div>
+               <div class="mkpi"><div class="l">5年 PB 中枢</div><div class="v">${fmtNum(ref.pb_median, 2, "x")}</div></div>
+               <div class="mkpi"><div class="l">年报参考 ROE</div><div class="v">${fmtNum(ref.roe_pct, 2, "%")}</div></div>
+               <div class="mkpi"><div class="l">PB-ROE 合理价</div><div class="v" style="color:var(--primary)">${ref.implied_price ? `${fmtNum(ref.implied_price, 2, " 元")} (${ref.upside_pct >= 0 ? "+" : ""}${fmtNum(ref.upside_pct, 1, "%")})` : "-"}</div></div>
+             </div>
+           </div>`
+        : `<div class="info-banner"><span class="badge b-blue">${d.fcf_source || "自由现金流贴现"}</span> 基准每股 FCF：<b>${fmtNum(p.fcf_per_share, 2, " 元")}</b></div>`;
 
       const kpiHtml = d.available
         ? `<div class="mini-kpis">
@@ -213,8 +229,7 @@
            </div>`
         : `<div class="warn-banner">${d.reason || "暂无法计算 DCF 内在价值"}</div>`;
 
-      pane.innerHTML = `
-        ${warnHtml}
+      const dcfCoreHtml = `
         <div class="sliders">
           <div class="slider-item">
             <label><span>5年 FCF 预期增速</span><strong id="dcfLblG">${Number(gVal).toFixed(1)}%</strong></label>
@@ -232,10 +247,21 @@
         <div id="dcfResultWrap">
           ${kpiHtml}
           ${d.available ? `<div id="dcfHeatmapBox" class="plotly-box"></div>` : ""}
-        </div>
-      `;
-      if (d.available) {
-        global.StudioCharts.renderDcfHeatmap("dcfHeatmapBox", d);
+        </div>`;
+
+      if (!app.applicable) {
+        pane.innerHTML = `
+          ${warnHtml}
+          <div style="margin-bottom:10px;">
+            <button class="ghost-btn" onclick="FundStudio.toggleDcfOverride(this)">展开 DCF 参数试算（仅供模型对比，该类标的结果可能失真）</button>
+          </div>
+          <div id="dcfOverrideBox" style="display:none;">${dcfCoreHtml}</div>
+        `;
+      } else {
+        pane.innerHTML = `${warnHtml}${dcfCoreHtml}`;
+        if (d.available) {
+          global.StudioCharts.renderDcfHeatmap("dcfHeatmapBox", d);
+        }
       }
     } catch (e) {
       pane.innerHTML = `<div class="empty-hint" style="color:var(--red)">DCF 计算失败：${e.message}</div>`;
@@ -359,13 +385,57 @@
     }
   }
 
+  function toggleDcfOverride(btn) {
+    const box = document.getElementById("dcfOverrideBox");
+    if (!box) return;
+    const show = box.style.display === "none";
+    box.style.display = show ? "block" : "none";
+    if (btn) btn.textContent = show ? "收起 DCF 试算" : "展开 DCF 参数试算（仅供模型对比，该类标的结果可能失真）";
+    if (show && window.Plotly && document.getElementById("dcfHeatmapBox")) {
+      onDcfSlide();
+    }
+  }
+
+  async function quickAnalyzeStock() {
+    const inp = document.getElementById("quickSymInput");
+    const btn = document.getElementById("quickSymBtn");
+    const raw = (inp?.value || "").trim();
+    if (!raw) {
+      alert("请输入 6 位 A 股代码（如 000858）");
+      return;
+    }
+    const oldTxt = btn ? btn.textContent : "";
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "拉取分析中...";
+    }
+    try {
+      const res = await global.api("/api/stocks/quick-analyze", {
+        method: "POST",
+        body: JSON.stringify({ symbol: raw }),
+      });
+      if (typeof global.loadOverview === "function") await global.loadOverview();
+      if (typeof global.selectSector === "function") await global.selectSector("");
+      if (typeof global.selectStock === "function") await global.selectStock(res.symbol);
+    } catch (e) {
+      alert("直查失败：" + e.message);
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = oldTxt;
+      }
+    }
+  }
+
   global.FundStudio = {
     injectSubTabs,
     switchTab,
     setAnalysisYears,
     switchBandMode,
     onDcfSlide,
+    toggleDcfOverride,
     runMdaInsight,
     jumpPresetStock,
+    quickAnalyzeStock,
   };
 })(window);

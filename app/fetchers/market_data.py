@@ -7,6 +7,7 @@ from typing import Any
 
 import akshare as ak
 import baostock as bs
+import httpx
 
 from app.db import get_conn, now_iso
 from app.fetchers.common import (
@@ -77,8 +78,42 @@ def fetch_baostock_bars(symbol: str, years: int = 5) -> tuple[list[dict[str, Any
     return bars, meta
 
 
+def _fetch_cashflow_capex(em_code: str, limit: int = 20) -> dict[str, tuple[float | None, float | None]]:
+    """直连东财现金流量表 1 页快查接口，获取真实经营现金流与资本开支（购建固定/无形/长期资产支付的现金）。"""
+    url = "https://datacenter.eastmoney.com/securities/api/data/get"
+    params = {
+        "type": "RPT_F10_FINANCE_GCASHFLOW",
+        "sty": "REPORT_DATE,NETCASH_OPERATE,CONSTRUCT_LONG_ASSET",
+        "filter": f'(SECUCODE="{em_code}")',
+        "p": 1,
+        "ps": max(8, limit),
+        "sr": -1,
+        "st": "REPORT_DATE",
+        "source": "HSF10",
+        "client": "PC",
+    }
+    out: dict[str, tuple[float | None, float | None]] = {}
+    try:
+        with direct_network_if_configured():
+            with httpx.Client(timeout=8.0, trust_env=False) as client:
+                resp = client.get(url, params=params)
+                resp.raise_for_status()
+                rows = (resp.json().get("result") or {}).get("data") or []
+        for r in rows:
+            dt = str(r.get("REPORT_DATE", "")).strip()[:10]
+            if not dt:
+                continue
+            out[dt] = (
+                safe_float(r.get("NETCASH_OPERATE")),
+                safe_float(r.get("CONSTRUCT_LONG_ASSET")),
+            )
+    except Exception:
+        pass
+    return out
+
+
 def fetch_financial_snapshots(symbol: str, limit: int = 16) -> list[dict[str, Any]]:
-    """通过 AKShare 东财财务指标接口拉取最近多期报告期关键财务数据。"""
+    """通过 AKShare 东财财务指标接口拉取最近多期报告期关键财务数据（含杜邦原始三因子与 CapEx/FCF）。"""
     sym = normalize_symbol(symbol)
     em_code = to_em_symbol(sym)
     snapshots: list[dict[str, Any]] = []
@@ -90,6 +125,8 @@ def fetch_financial_snapshots(symbol: str, limit: int = 16) -> list[dict[str, An
     if df is None or df.empty:
         return snapshots
 
+    cf_map = _fetch_cashflow_capex(em_code, limit=limit + 4)
+
     for _, row in df.head(limit).iterrows():
         raw_date = str(row.get("REPORT_DATE", "")).strip()
         report_date = raw_date[:10]
@@ -99,7 +136,12 @@ def fetch_financial_snapshots(symbol: str, limit: int = 16) -> list[dict[str, An
         net_profit = safe_float(row.get("PARENTNETPROFIT"))
         deducted_profit = safe_float(row.get("KCFJCXSYJLR"))
         nco_ratio = safe_float(row.get("NCO_NETPROFIT"))
-        ocf = (net_profit * nco_ratio) if (net_profit is not None and nco_ratio is not None) else None
+        ocf_est = (net_profit * nco_ratio) if (net_profit is not None and nco_ratio is not None) else None
+
+        cf_ocf, cf_capex = cf_map.get(report_date, (None, None))
+        ocf = cf_ocf if cf_ocf is not None else ocf_est
+        capex = abs(cf_capex) if cf_capex is not None else None
+        fcf = (ocf - capex) if (ocf is not None and capex is not None) else None
 
         eps = safe_float(row.get("EPSJB"))
         bps = safe_float(row.get("BPS"))
@@ -124,6 +166,11 @@ def fetch_financial_snapshots(symbol: str, limit: int = 16) -> list[dict[str, An
                 "yoy_rev": safe_float(row.get("TOTALOPERATEREVETZ")),
                 "yoy_deducted_profit": safe_float(row.get("KCFJCXSYJLRTZ"))
                 or safe_float(row.get("PARENTNETPROFITTZ")),
+                "net_margin": safe_float(row.get("XSJLL")),
+                "asset_turnover": safe_float(row.get("TOAZZL")),
+                "equity_multiplier": safe_float(row.get("QYCS")),
+                "capex": capex,
+                "fcf": fcf,
                 "source": "eastmoney_fin",
                 "updated_at": ts,
             }
@@ -161,15 +208,30 @@ def save_bars_and_financials(
                 bars,
             )
         if financials:
+            norm_fins = [
+                {
+                    **f,
+                    "net_margin": f.get("net_margin"),
+                    "asset_turnover": f.get("asset_turnover"),
+                    "equity_multiplier": f.get("equity_multiplier"),
+                    "capex": f.get("capex"),
+                    "fcf": f.get("fcf"),
+                }
+                for f in financials
+            ]
             conn.executemany(
                 """
                 INSERT INTO financial_snapshots (
                     symbol, report_date, eps, bps, roe, revenue, net_profit, deducted_profit,
-                    ocf, total_shares, debt_ratio, yoy_rev, yoy_deducted_profit, source, updated_at
+                    ocf, total_shares, debt_ratio, yoy_rev, yoy_deducted_profit,
+                    net_margin, asset_turnover, equity_multiplier, capex, fcf,
+                    source, updated_at
                 )
                 VALUES (
                     :symbol, :report_date, :eps, :bps, :roe, :revenue, :net_profit, :deducted_profit,
-                    :ocf, :total_shares, :debt_ratio, :yoy_rev, :yoy_deducted_profit, :source, :updated_at
+                    :ocf, :total_shares, :debt_ratio, :yoy_rev, :yoy_deducted_profit,
+                    :net_margin, :asset_turnover, :equity_multiplier, :capex, :fcf,
+                    :source, :updated_at
                 )
                 ON CONFLICT(symbol, report_date) DO UPDATE SET
                     eps = excluded.eps,
@@ -183,9 +245,14 @@ def save_bars_and_financials(
                     debt_ratio = excluded.debt_ratio,
                     yoy_rev = excluded.yoy_rev,
                     yoy_deducted_profit = excluded.yoy_deducted_profit,
+                    net_margin = COALESCE(excluded.net_margin, financial_snapshots.net_margin),
+                    asset_turnover = COALESCE(excluded.asset_turnover, financial_snapshots.asset_turnover),
+                    equity_multiplier = COALESCE(excluded.equity_multiplier, financial_snapshots.equity_multiplier),
+                    capex = COALESCE(excluded.capex, financial_snapshots.capex),
+                    fcf = COALESCE(excluded.fcf, financial_snapshots.fcf),
                     updated_at = excluded.updated_at
                 """,
-                financials,
+                norm_fins,
             )
 
 

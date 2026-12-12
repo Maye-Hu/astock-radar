@@ -60,20 +60,30 @@ from app.engine.dupont import compute_dupont
 from app.engine.methods import analyze_methods, compute_interactive_dcf
 from app.engine.portfolio import build_portfolio
 from app.engine.portfolio_metrics import compute_portfolio_diagnostics, normalize_weights
-from app.engine.portfolio_optimizer import run_portfolio_optimization
+from app.engine.portfolio_optimizer import (
+    estimate_covariance,
+    optimize_risk_parity,
+    run_portfolio_optimization,
+)
 from app.engine.rank import attach_rank
 from app.engine.risk import assess_stock_risk
 from app.engine.stress_testing import run_stress_tests
 from app.engine.valuation import compute_valuation
 from app.engine.valuation_bands import compute_valuation_bands
 from app.fetchers.asset_data import fetch_aligned_prices
+from app.fetchers.market_data import (
+    fetch_baostock_bars,
+    fetch_financial_snapshots,
+    list_baostock_industries,
+    save_bars_and_financials,
+)
 from app.fetchers.sources import rematch_news_pool, run_news_sources, source_health_report
 from app.fetchers.common import normalize_symbol
-from app.fetchers.market_data import list_baostock_industries
 from app.fetchers.screener import infer_template, make_sector_id, screen_by_keyword
 from app.pipeline import (
     _load_bars,
     _load_financials,
+    _save_valuation,
     recompute_sector_valuations,
     sync_all_active,
     sync_single_stock,
@@ -116,6 +126,7 @@ _READONLY_POST_ALLOW = (
     "/explain/",
     "/dcf",
     "/mda-insight",
+    "/api/stocks/quick-analyze",
     "/api/portfolio-lab/",
     "/api/settings/llm/test",
     "/api/sectors/preview",
@@ -206,6 +217,10 @@ class MdaInsightRequest(BaseModel):
     use_mock: bool = False
 
 
+class QuickAnalyzeRequest(BaseModel):
+    symbol: str = Field(..., min_length=1)
+
+
 class LLMSettingsRequest(BaseModel):
     base_url: str = Field(..., min_length=5)
     model: str = Field(..., min_length=1)
@@ -235,6 +250,11 @@ def _run_full_sync_bg() -> None:
 @app.get("/")
 def serve_index():
     return FileResponse(str(STATIC_DIR / "index.html"))
+
+
+@app.head("/")
+def head_index():
+    return Response(status_code=200)
 
 
 _PROCESS_START = datetime.now()
@@ -1170,6 +1190,65 @@ def api_stock_mda_insight(symbol: str, req: MdaInsightRequest) -> dict[str, Any]
     )
 
 
+@app.post("/api/stocks/quick-analyze")
+def api_stock_quick_analyze(req: QuickAnalyzeRequest) -> dict[str, Any]:
+    """输入任意 6 位 A 股代码，若未在监控池内则即时拉取行情与财报并估值，实现秒级直查。"""
+    try:
+        sym = normalize_symbol(req.symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="请输入有效的 6 位 A 股代码（如 000858、600519）") from exc
+
+    with get_conn() as conn:
+        st = conn.execute("SELECT symbol, name, sector_id FROM stocks WHERE symbol = ?", (sym,)).fetchone()
+        bars_cnt = conn.execute("SELECT COUNT(*) FROM daily_bars WHERE symbol = ?", (sym,)).fetchone()[0]
+        fins_cnt = conn.execute("SELECT COUNT(*) FROM financial_snapshots WHERE symbol = ?", (sym,)).fetchone()[0]
+
+    if st and bars_cnt >= 60 and fins_cnt >= 2:
+        return {"ok": True, "symbol": sym, "name": st["name"], "sector_id": st["sector_id"], "cached": True}
+
+    try:
+        bars, meta = fetch_baostock_bars(sym, years=5)
+        if not bars:
+            raise HTTPException(status_code=400, detail=f"未获取到股票 {sym} 的历史行情，请确认代码是否正确")
+        fins = fetch_financial_snapshots(sym, limit=20)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"拉取 {sym} 行情或财报超时，请稍后重试（{type(exc).__name__}）") from exc
+
+    sector_id = st["sector_id"] if st else "ad_hoc"
+    if not st:
+        upsert_sector(
+            sector_id="ad_hoc",
+            name="自由直查池",
+            valuation_template="manufacturing_pe_dcf",
+            keywords=[],
+            description="用户按代码临时直查加入的 A 股标的",
+            is_preset=False,
+        )
+        upsert_stock(symbol=sym, name=meta.get("name") or sym, sector_id="ad_hoc", industry_sub="自由直查")
+
+    save_bars_and_financials(sym, bars, fins, meta)
+    val = compute_valuation(
+        symbol=sym,
+        template_used="manufacturing_pe_dcf",
+        bars=bars,
+        financials=fins,
+        peer_multiples={"pe": [], "pb": [], "ps": []},
+        hurdle_rate_pct=CONFIG.hurdle_rate_pct,
+    )
+    _save_valuation(val, bars)
+    return {
+        "ok": True,
+        "symbol": sym,
+        "name": meta.get("name") or sym,
+        "sector_id": sector_id,
+        "cached": False,
+        "bars_count": len(bars),
+        "financials_count": len(fins),
+    }
+
+
 @app.post("/api/stocks/{symbol}/simulate")
 def api_simulate_valuation(symbol: str, req: SimulateRequest) -> dict[str, Any]:
     sym = normalize_symbol(symbol)
@@ -1905,6 +1984,18 @@ PORTFOLIO_TEMPLATES: dict[str, dict[str, Any]] = {
             {"symbol": "002371", "name": "北方华创", "weight": 20.0},
         ],
     },
+    "fund_mix": {
+        "id": "fund_mix",
+        "name": "模板C：股债基金混搭（含场外基金）",
+        "description": "主动权益场外基金 + 国债ETF + 黄金ETF + 纳指ETF，跨场内外资产联合回测",
+        "benchmark": "000300",
+        "assets": [
+            {"symbol": "110011", "name": "易方达优质精选混合", "weight": 35.0},
+            {"symbol": "511010", "name": "国债ETF", "weight": 35.0},
+            {"symbol": "518880", "name": "黄金ETF", "weight": 15.0},
+            {"symbol": "513100", "name": "纳指ETF", "weight": 15.0},
+        ],
+    },
 }
 
 
@@ -2003,17 +2094,14 @@ def api_portfolio_lab_stress(req: PortfolioLabStressRequest) -> dict[str, Any]:
         raw_syms, raw_w = _dedup_and_weight(req.assets)
         aligned = fetch_aligned_prices(raw_syms, req.start_date, req.end_date, benchmark=req.benchmark)
         norm_w = normalize_weights(raw_w, list(aligned["prices_df"].columns))
-        # 先在用户回测窗口上算出 Risk Parity 最优权重，再到历史极端情景窗口检验抗跌性
-        opt = run_portfolio_optimization(
-            prices_df=aligned["prices_df"],
-            current_weights=norm_w,
-            risk_free_rate=req.risk_free_pct / 100.0,
-            max_weight=req.max_weight_pct / 100.0,
-            use_ledoit_wolf=req.use_ledoit_wolf,
-            names=aligned["names"],
-            n_sim=200,
-        )
-        rp_w = opt["weights_raw"]["risk_parity"]
+        # 先在用户回测窗口上直接求解 Risk Parity 最优权重（跳过无关的蒙特卡洛模拟以提速）
+        returns_df = aligned["prices_df"].pct_change().dropna(how="any")
+        if len(returns_df) < 20:
+            raise ValueError("区间内有效交易日少于 20 天，无法计算风险平价权重")
+        cov, _ = estimate_covariance(returns_df, use_ledoit_wolf=req.use_ledoit_wolf)
+        w_rp_arr, _, _ = optimize_risk_parity(cov, max_weight=req.max_weight_pct / 100.0)
+        syms = list(aligned["prices_df"].columns)
+        rp_w = {syms[i]: float(w_rp_arr[i]) for i in range(len(syms))}
         stress = run_stress_tests(
             full_prices_map=aligned["full_series_map"],
             current_weights=norm_w,

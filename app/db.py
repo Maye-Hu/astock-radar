@@ -53,6 +53,13 @@ _COLUMN_MIGRATIONS: dict[str, dict[str, str]] = {
         "gate_tier": "TEXT NOT NULL DEFAULT ''",
         "excerpt_chars": "INTEGER NOT NULL DEFAULT 0",
     },
+    "financial_snapshots": {
+        "net_margin": "REAL",
+        "asset_turnover": "REAL",
+        "equity_multiplier": "REAL",
+        "capex": "REAL",
+        "fcf": "REAL",
+    },
 }
 
 
@@ -147,6 +154,11 @@ def init_db() -> None:
                 debt_ratio REAL,
                 yoy_rev REAL,
                 yoy_deducted_profit REAL,
+                net_margin REAL,
+                asset_turnover REAL,
+                equity_multiplier REAL,
+                capex REAL,
+                fcf REAL,
                 source TEXT NOT NULL DEFAULT '',
                 updated_at TEXT NOT NULL,
                 PRIMARY KEY (symbol, report_date),
@@ -848,31 +860,46 @@ def valuation_daily_coverage() -> dict[str, Any]:
     }
 
 
-def get_cached_asset_bars(
+def get_cached_asset_bars_with_meta(
     asset_key: str,
     max_age_sec: int = 3600,
-    stale_ok: bool = False,
-) -> list[dict[str, Any]]:
-    """读取缓存的资产日线收盘价序列；未过期直接返回，网络异常时可用 stale_ok=True 兜底。"""
+) -> tuple[list[dict[str, Any]], bool]:
+    """读取缓存的资产日线收盘价序列及是否过期标记 `(rows, is_stale)`。"""
     with get_conn() as conn:
         meta = conn.execute(
             "SELECT MAX(updated_at) AS ts FROM asset_bars_cache WHERE asset_key = ?",
             (asset_key,),
         ).fetchone()
         if not meta or not meta["ts"]:
-            return []
-        if not stale_ok and max_age_sec > 0:
+            return [], False
+        is_stale = True
+        if max_age_sec > 0:
             try:
                 updated_dt = datetime.strptime(str(meta["ts"])[:19], "%Y-%m-%d %H:%M:%S")
-                if (datetime.now() - updated_dt).total_seconds() > max_age_sec:
-                    return []
+                is_stale = (datetime.now() - updated_dt).total_seconds() > max_age_sec
             except ValueError:
-                return []
+                is_stale = True
+        else:
+            is_stale = False
         rows = conn.execute(
             "SELECT trade_date, close FROM asset_bars_cache WHERE asset_key = ? ORDER BY trade_date",
             (asset_key,),
         ).fetchall()
-    return [{"trade_date": str(r["trade_date"])[:10], "close": float(r["close"])} for r in rows]
+    return [{"trade_date": str(r["trade_date"])[:10], "close": float(r["close"])} for r in rows], is_stale
+
+
+def get_cached_asset_bars(
+    asset_key: str,
+    max_age_sec: int = 3600,
+    stale_ok: bool = False,
+) -> list[dict[str, Any]]:
+    """读取缓存的资产日线收盘价序列；未过期直接返回，网络异常时可用 stale_ok=True 兜底。"""
+    rows, is_stale = get_cached_asset_bars_with_meta(asset_key, max_age_sec=max_age_sec)
+    if not rows:
+        return []
+    if is_stale and not stale_ok:
+        return []
+    return rows
 
 
 def save_cached_asset_bars(asset_key: str, rows: list[dict[str, Any]]) -> None:

@@ -586,6 +586,10 @@
     <button class="preset-btn" onclick="FundStudio.jumpPresetStock('600519')">600519 贵州茅台</button>
     <button class="preset-btn" onclick="FundStudio.jumpPresetStock('300750')">300750 宁德时代</button>
     <button class="preset-btn" onclick="FundStudio.jumpPresetStock('601318')">601318 中国平安 (金融股边界)</button>
+    <span class="inline-row" style="gap:5px;margin-left:8px;">
+      <input id="quickSymInput" placeholder="任意6位A股 如 000858" style="width:155px;" onkeydown="if(event.key==='Enter')FundStudio.quickAnalyzeStock()" />
+      <button class="primary" id="quickSymBtn" onclick="FundStudio.quickAnalyzeStock()">直查分析</button>
+    </span>
     <span style="flex:1;"></span>
     <span class="th-sub" style="font-size:12px;">财报/分位周期：</span>
     <div class="range-tabs">
@@ -683,6 +687,7 @@
           <strong>智能资产配置与组合风控诊断平台</strong>
           <button class="preset-btn" onclick="PortfolioLab.applyTemplate('all_weather')">模板A：全天候股债黄金</button>
           <button class="preset-btn" onclick="PortfolioLab.applyTemplate('tech_growth')">模板B：高弹性科技成长</button>
+          <button class="preset-btn" onclick="PortfolioLab.applyTemplate('fund_mix')">模板C：含场外基金混搭</button>
           <button class="preset-btn" onclick="PortfolioLab.importFromHoldings()">导入实盘持仓</button>
         </div>
         <button class="primary" id="labRunBtn" onclick="PortfolioLab.runAllLab()">运行诊断与优化</button>
@@ -704,6 +709,7 @@
               </table>
             </div>
             <div id="labWeightSum" class="th-sub" style="margin-top:6px;"></div>
+            <div class="th-sub" style="margin-top:2px;">支持沪深 A 股（600519）、场内 ETF（510300）及场外基金累计净值（110011、005827）</div>
           </div>
           <div class="range-box" style="margin-bottom:0;">
             <strong style="font-size:12px;display:block;margin-bottom:8px;">回测区间与基准参数</strong>

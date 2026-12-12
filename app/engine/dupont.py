@@ -47,34 +47,48 @@ def _calc_row(r: dict[str, Any]) -> dict[str, Any]:
     rev = _num(r.get("revenue"))
     np_ = _num(r.get("net_profit"))
     ocf = _num(r.get("ocf"))
+    fcf = _num(r.get("fcf"))
+    capex = _num(r.get("capex"))
     debt = _num(r.get("debt_ratio"))
     bps = _num(r.get("bps"))
     shares = _num(r.get("total_shares"))
 
-    net_margin_pct: float | None = None
-    if rev and rev > 0 and np_ is not None:
-        net_margin_pct = round(np_ / rev * 100.0, 2)
+    raw_nm = _num(r.get("net_margin"))
+    raw_at = _num(r.get("asset_turnover"))
+    raw_em = _num(r.get("equity_multiplier"))
+    used_raw = raw_nm is not None and raw_at is not None and raw_em is not None
 
-    eq_mult: float | None = None
-    if debt is not None:
+    if raw_nm is not None:
+        net_margin_pct: float | None = round(raw_nm, 2)
+    elif rev and rev > 0 and np_ is not None:
+        net_margin_pct = round(np_ / rev * 100.0, 2)
+    else:
+        net_margin_pct = None
+
+    if raw_em is not None:
+        eq_mult: float | None = round(raw_em, 3)
+    elif debt is not None:
         denom = max(2.0, 100.0 - min(98.0, max(0.0, debt)))
         eq_mult = round(100.0 / denom, 3)
+    else:
+        eq_mult = None
 
-    asset_turnover: float | None = None
-    if (
+    if raw_at is not None:
+        asset_turnover: float | None = round(raw_at, 3)
+    elif (
         roe is not None
         and net_margin_pct is not None
         and net_margin_pct > 0
         and eq_mult is not None
         and eq_mult > 0
     ):
-        # 严格保持杜邦恒等式口径一致: ROE = NetMargin * Turnover * EquityMultiplier
         asset_turnover = round((roe / 100.0) / ((net_margin_pct / 100.0) * eq_mult), 3)
     elif rev and rev > 0 and bps and bps > 0 and shares and shares > 0 and eq_mult and eq_mult > 0:
         equity = bps * shares
         total_assets = equity * eq_mult
-        if total_assets > 0:
-            asset_turnover = round(rev / total_assets, 3)
+        asset_turnover = round(rev / total_assets, 3) if total_assets > 0 else None
+    else:
+        asset_turnover = None
 
     ocf_to_profit: float | None = None
     if ocf is not None and np_ is not None and abs(np_) > 1e-6:
@@ -89,8 +103,11 @@ def _calc_row(r: dict[str, Any]) -> dict[str, Any]:
         "equity_multiplier": eq_mult,
         "debt_ratio_pct": round(debt, 2) if debt is not None else None,
         "ocf_to_profit": ocf_to_profit,
+        "capex_yi": round(capex / 1e8, 2) if capex is not None else None,
+        "fcf_yi": round(fcf / 1e8, 2) if fcf is not None else None,
         "revenue_yi": round(rev / 1e8, 2) if rev is not None else None,
         "net_profit_yi": round(np_ / 1e8, 2) if np_ is not None else None,
+        "used_raw": used_raw,
     }
 
 
@@ -159,11 +176,15 @@ def compute_dupont(financials: list[dict[str, Any]], years: int = 5) -> dict[str
     else:
         quality_label = "财务结构稳健"
 
+    has_raw = bool(series) and all(s.get("used_raw") for s in series)
+    caliber = "财报原始口径（东财三表：含销售净利率与真实总资产周转率）" if has_raw else "财务恒等式推演口径"
+
     return {
         "available": True,
         "years": years,
         "latest_report_date": latest_date,
         "quality_label": quality_label,
+        "data_caliber": caliber,
         "kpis": {
             "roe_pct": latest_calc["roe_pct"],
             "net_margin_pct": latest_calc["net_margin_pct"],
