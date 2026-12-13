@@ -3,10 +3,110 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Quantamental Studio：A 股基本面估值锚、杜邦与 DCF 分析、多模型资产配置与极端情景风控平台" />
+  <meta name="theme-color" content="#0b1324" />
   <title>Quantamental Studio · 量化基本面与智能资管平台</title>
   <script src="/static/plotly.min.js"></script>
   <style>
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 500;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 500;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "IBM Plex Sans";
+      font-style: normal;
+      font-weight: 700;
+      font-display: swap;
+      src: url("/static/fonts/ibm-plex-sans-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("/static/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 400;
+      font-display: swap;
+      src: url("/static/fonts/jetbrains-mono-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("/static/fonts/jetbrains-mono-latin-ext.woff2") format("woff2");
+      unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+    }
+    @font-face {
+      font-family: "JetBrains Mono";
+      font-style: normal;
+      font-weight: 600;
+      font-display: swap;
+      src: url("/static/fonts/jetbrains-mono-latin.woff2") format("woff2");
+      unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+    }
     :root {
+      --font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Consolas, monospace;
       --bg: #f6f7f9;
       --panel: #ffffff;
       --surface-2: #f1f4f8;
@@ -24,8 +124,10 @@
       --amber-soft: #fffbeb;
       --red: #b91c1c;
       --red-soft: #fef2f2;
-      --radius: 10px;
-      --radius-sm: 7px;
+      --teal: #0f766e;
+      --teal-soft: #f0fdfa;
+      --radius: 8px;
+      --radius-sm: 6px;
       --shadow: 0 1px 2px rgba(11, 19, 36, 0.05), 0 1px 3px rgba(11, 19, 36, 0.04);
       --shadow-md: 0 6px 18px rgba(11, 19, 36, 0.08);
     }
@@ -33,27 +135,42 @@
     ::selection { background: rgba(30, 64, 175, 0.14); color: var(--text); }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      font-family: var(--font-sans);
       background: var(--bg);
       color: var(--text);
       font-size: 13.5px;
       line-height: 1.55;
       -webkit-font-smoothing: antialiased;
     }
+    .skip-link {
+      position: fixed;
+      top: -48px;
+      left: 20px;
+      z-index: 100;
+      background: var(--primary);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+      text-decoration: none;
+      transition: top 0.15s ease;
+    }
+    .skip-link:focus { top: 10px; outline: 2px solid #fff; outline-offset: 2px; }
+    .wrap-inner { max-width: 1580px; margin: 0 auto; width: 100%; padding: 0 20px; }
     header {
       background: #0b1324;
       color: #f8fafc;
-      padding: 12px 20px;
+      padding: 12px 0;
       border-bottom: 1px solid #1e293b;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 12px;
       position: sticky;
       top: 0;
       z-index: 20;
     }
-    .brand { display: flex; align-items: baseline; gap: 12px; font-weight: 700; font-size: 15px; flex-wrap: wrap; }
+    .header-inner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .brand-mark { width: 22px; height: 22px; flex: 0 0 22px; display: block; }
+    .brand h1 { margin: 0; font-weight: 700; font-size: 15.5px; letter-spacing: -0.01em; color: #f8fafc; text-wrap: balance; }
     .brand span.sub { font-weight: 400; font-size: 12px; color: #cbd5e1; }
     .actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     button {
@@ -66,21 +183,24 @@
       cursor: pointer;
       font-size: 12.5px;
       font-weight: 500;
-      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+      font-family: inherit;
+      white-space: nowrap;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
     }
     button:hover { background: #f8fafc; border-color: var(--border-strong); }
+    button:not(:disabled):active { transform: translateY(1px); }
     button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .tab:focus-visible, .view-nav button:focus-visible {
       outline: 2px solid var(--primary);
       outline-offset: 2px;
     }
     button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
-    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
+    button.primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); box-shadow: 0 2px 6px rgba(30, 64, 175, 0.22); }
     button.dark-btn { background: #1e293b; color: #f1f5f9; border-color: #334155; }
     button.dark-btn:hover { background: #334155; border-color: #475569; }
     button:disabled { opacity: 0.55; cursor: not-allowed; }
     button.mini { padding: 4px 10px; min-height: 28px; font-size: 12px; }
 
-    .container { max-width: 1580px; margin: 0 auto; padding: 16px 20px 28px; }
+    .container { padding-top: 16px; padding-bottom: 24px; }
     .kpis {
       display: grid;
       grid-template-columns: repeat(6, minmax(120px, 1fr));
@@ -295,7 +415,8 @@
       padding: 20px;
       box-shadow: var(--shadow-md);
     }
-    .modal h3 { margin: 0 0 12px; font-size: 15.5px; }
+    .card-header strong, .card-title { margin: 0; font-size: 13.5px; font-weight: 700; text-wrap: balance; color: var(--text); }
+    .modal h3 { margin: 0 0 12px; font-size: 15.5px; text-wrap: balance; }
     .form-row { margin-bottom: 10px; }
     .form-row label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 4px; }
     .form-row input, .form-row select, .form-row textarea { width: 100%; }
@@ -331,12 +452,14 @@
     .empty-hint { color: var(--muted); text-align: center; padding: 28px 16px; font-size: 13px; }
 
     /* ---- 视图切换 ---- */
-    .view-nav { display: flex; gap: 6px; padding: 0 20px; background: #fff; border-bottom: 1px solid var(--border); overflow-x: auto; white-space: nowrap; }
+    @keyframes viewIn { from { opacity: 0; transform: translateY(3px); } to { opacity: 1; transform: translateY(0); } }
+    .view-nav { background: #fff; border-bottom: 1px solid var(--border); }
+    .view-nav-inner { display: flex; gap: 6px; overflow-x: auto; white-space: nowrap; }
     .view-nav button { border: none; border-radius: 0; min-height: 42px; background: transparent; padding: 10px 16px; font-size: 13.5px; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; font-weight: 600; }
     .view-nav button:hover { color: var(--text); background: #f8fafc; }
     .view-nav button.on { color: var(--primary); border-bottom-color: var(--primary); background: transparent; }
     .view { display: none; }
-    .view.on { display: block; }
+    .view.on { display: block; animation: viewIn 180ms cubic-bezier(0.16, 1, 0.3, 1); }
     /* ---- 敏感性矩阵 ---- */
     .mini-table.heat td { text-align: center; font-variant-numeric: tabular-nums; }
     .heat-up { background: #ecfdf5; color: #047857; font-weight: 600; }
@@ -355,8 +478,10 @@
     .metric-row { display: flex; justify-content: space-between; font-size: 12.5px; padding: 4px 0; font-variant-numeric: tabular-nums; }
     .rank-strip { display: flex; gap: 8px; overflow-x: auto; padding: 0 0 10px; align-items: stretch; }
     .rank-strip .lead { font-size: 12px; font-weight: 700; color: var(--text); align-self: center; white-space: nowrap; padding-right: 4px; }
-    .rank-chip { flex: 0 0 auto; border: 1px solid var(--border); background: var(--panel); border-radius: 8px; padding: 8px 12px; cursor: pointer; min-width: 152px; box-shadow: var(--shadow); transition: border-color 0.15s ease; }
-    .rank-chip:hover { border-color: var(--primary); }
+    .rank-chip { flex: 0 0 auto; border: 1px solid var(--border); background: var(--panel); border-radius: var(--radius); padding: 8px 12px; cursor: pointer; min-width: 152px; box-shadow: var(--shadow); transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease; }
+    .rank-chip:hover { border-color: var(--primary); transform: translateY(-1.5px); box-shadow: var(--shadow-md); }
+    #riskKpis .kpi[data-rgrade] { transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease; }
+    #riskKpis .kpi[data-rgrade]:hover { transform: translateY(-1.5px); box-shadow: var(--shadow-md); }
     .rank-chip .rc-top { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; }
     .rank-chip .rc-name { font-size: 12.5px; font-weight: 700; color: var(--text); }
     .rank-chip .rc-score { font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -376,7 +501,7 @@
     .cc-verdict.v-wait { background: #fef3c7; color: #b45309; }
     .cc-verdict.v-watch { background: #e2e8f0; color: #334155; }
     .cc-verdict.v-avoid { background: #fee2e2; color: #b91c1c; }
-    .cc-headline { flex: 1 1 320px; font-size: 13.5px; line-height: 1.6; color: var(--text); }
+    .cc-headline { flex: 1 1 320px; font-size: 13.5px; line-height: 1.6; color: var(--text); text-wrap: pretty; }
     .cc-ai { border: 1px solid var(--primary); background: #eff6ff; color: var(--primary); font-weight: 700; font-size: 12px; padding: 6px 12px; border-radius: 7px; cursor: pointer; white-space: nowrap; }
     .cc-ai:hover { background: var(--primary); color: #fff; }
     .cc-ai:disabled { opacity: .6; cursor: progress; }
@@ -400,10 +525,10 @@
     .cc-fit { display: flex; gap: 14px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--muted); }
     .cc-fit b { color: var(--text); }
     .explain-box:empty { display: none; }
-    .explain-box { margin-top: 12px; border: 1px dashed #c7d2fe; background: #f5f7ff; border-radius: 8px; padding: 12px 14px; }
+    .explain-box { margin-top: 12px; border: 1px solid #bfdbfe; background: #f8fbff; border-radius: var(--radius); padding: 12px 14px; }
     .ex-loading { font-size: 12.5px; color: var(--primary); }
     .ex-head { font-size: 12.5px; font-weight: 700; color: var(--text); margin-bottom: 6px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-    .ex-plain { font-size: 13px; line-height: 1.8; color: var(--text); background: #fff; border-radius: 6px; padding: 10px 12px; }
+    .ex-plain { font-size: 13px; line-height: 1.8; color: var(--text); background: #fff; border-radius: 6px; padding: 10px 12px; text-wrap: pretty; }
     .ex-cols { display: grid; grid-template-columns: repeat(auto-fit,minmax(240px,1fr)); gap: 12px; margin-top: 10px; }
     .ex-cols h5, .ex-q h5 { font-size: 12px; margin: 0 0 4px; color: var(--text); }
     .ex-cols ul, .ex-q ul { margin: 0; padding-left: 16px; font-size: 12px; line-height: 1.7; color: var(--muted); }
@@ -444,15 +569,15 @@
       justify-content: space-between;
       font-variant-numeric: tabular-nums;
     }
-    .daily-kpi .dk-title { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; }
-    .daily-kpi .dk-title span { font-size: 11.5px; font-weight: 500; color: var(--muted); }
+    .daily-kpi .dk-title { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 10px; display: flex; justify-content: space-between; align-items: baseline; gap: 6px; flex-wrap: wrap; text-wrap: balance; }
+    .daily-kpi .dk-title span { font-size: 11.5px; font-weight: 500; color: var(--muted); font-family: var(--font-mono); }
     .daily-kpi .dk-big { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; }
-    .daily-kpi .dk-sub { font-size: 12px; color: var(--muted); margin-top: 8px; line-height: 1.55; }
+    .daily-kpi .dk-sub { font-size: 12px; color: var(--muted); margin-top: 10px; padding-top: 9px; border-top: 1px solid #eef2f6; line-height: 1.55; text-wrap: pretty; }
 
     .pbar-row { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 6px; border-radius: 6px; transition: background-color 0.12s ease; }
     .pbar-row:not(.pbar-axis):hover { background: #f8fafc; }
     .pbar-name { width: 148px; flex: 0 0 148px; display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 12.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-    .pbar-name .pcode { color: var(--muted); font-size: 11.5px; font-weight: 400; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .pbar-name .pcode { color: var(--muted); font-size: 11.5px; font-weight: 400; font-family: var(--font-mono); font-variant-numeric: tabular-nums; flex-shrink: 0; }
     .pbar-track { position: relative; flex: 1; height: 13px; background: #eef2f7; border-radius: 7px; overflow: visible; }
     .pbar-fill { height: 100%; border-radius: 7px; transition: width .35s ease; }
     .pbar-prev { position: absolute; top: -3px; width: 2px; height: 19px; background: #0b1324; opacity: .6; border-radius: 1px; }
@@ -474,7 +599,7 @@
     .uswitch { margin-left: 10px; padding: 3px 9px; font-size: 11.5px; border-radius: 6px;
       border: 1px dashed var(--border-strong); background: #f8fafc; color: var(--muted); cursor: pointer; }
     .uswitch:hover { border-color: var(--primary); color: var(--text); }
-    .uswitch.on { background: #eef2ff; border: 1px solid #4f46e5; color: #3730a3; font-weight: 600; }
+    .uswitch.on { background: var(--primary-soft); border: 1px solid var(--primary); color: var(--primary); font-weight: 600; }
     .chart-meta { font-size: 12px; color: var(--muted); line-height: 1.7; margin: 2px 2px 8px; }
     .chart-meta b { color: var(--text); font-weight: 600; }
     .chart-modal { position: fixed; inset: 0; background: rgba(11, 19, 36, .55); z-index: 300;
@@ -517,9 +642,9 @@
     .attr-tag { flex: 0 0 152px; text-align: right; font-size: 12px; }
     .tone-good, .tone-buy { color: var(--green); }
     .tone-rich, .tone-bad { color: var(--red); }
-    .tone-sector { color: #6d28d9; }
+    .tone-sector { color: var(--teal); }
     .tone-flat { color: var(--muted); }
-    .attr-foot { font-size: 12px; color: var(--muted); line-height: 1.7; padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 6px; }
+    .attr-foot { font-size: 12px; color: var(--muted); line-height: 1.7; padding: 10px 0 2px; border-top: 1px solid var(--border); margin-top: 6px; text-wrap: pretty; }
     .attr-foot b { color: var(--text); font-weight: 600; }
     .chg-scroll { max-height: 470px; overflow-y: auto; padding-right: 4px; }
 
@@ -540,10 +665,10 @@
     .chg-tag.flat { color: var(--muted); }
 
     /* ===== Quantamental Studio 扩展组件 ===== */
-    .subtabs { display: flex; gap: 6px; flex-wrap: wrap; border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 14px; }
-    .subtab { border: 1px solid var(--border); background: #f8fafc; color: var(--muted); padding: 6px 13px; border-radius: 7px; font-size: 12.5px; font-weight: 600; cursor: pointer; }
-    .subtab:hover { color: var(--text); border-color: var(--border-strong); }
-    .subtab.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .subtabs { display: inline-flex; gap: 4px; flex-wrap: wrap; background: var(--surface-2); border: 1px solid var(--border); padding: 4px; border-radius: var(--radius); margin-bottom: 14px; max-width: 100%; }
+    .subtab { border: 1px solid transparent; background: transparent; color: var(--muted); padding: 6px 13px; border-radius: var(--radius-sm); font-size: 12.5px; font-weight: 600; cursor: pointer; min-height: 30px; }
+    .subtab:hover { color: var(--text); background: rgba(255,255,255,0.65); }
+    .subtab.on { background: #fff; border-color: var(--border); color: var(--primary); box-shadow: var(--shadow); }
     .fund-pane, .lab-pane { display: none; }
     .fund-pane.on, .lab-pane.on { display: block; }
     .mini-kpis { display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)); gap: 10px; margin-bottom: 12px; }
@@ -559,49 +684,72 @@
     .market-banner.mb-green { background: #ecfdf5; border: 1px solid #a7f3d0; color: #065f46; }
     .mb-badge { font-weight: 700; padding: 2px 8px; border-radius: 999px; background: rgba(255,255,255,0.82); border: 1px solid currentColor; font-size: 11.5px; white-space: nowrap; }
     .plotly-box { width: 100%; min-height: 220px; border: 1px solid var(--border); border-radius: 8px; background: #fff; margin-bottom: 12px; overflow: hidden; }
-    .preset-strip { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
+    .preset-strip { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 14px; box-shadow: var(--shadow); }
     .preset-btn { background: #f8fafc; border: 1px solid var(--border-strong); color: var(--text); font-size: 12px; padding: 5px 11px; border-radius: 999px; cursor: pointer; }
     .preset-btn:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
 
+    .site-footer { border-top: 1px solid var(--border); background: var(--panel); margin-top: 24px; padding: 14px 0; color: var(--muted); font-size: 12px; }
+    .footer-inner { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+
     @media (max-width: 768px) {
-      header { padding: 10px 14px; }
-      .view-nav { padding: 0 12px; }
-      .container { padding: 12px 12px 24px; }
+      .wrap-inner { padding: 0 12px; }
+      header { position: static; padding: 10px 0; }
+      .brand h1 { font-size: 15px; }
+      .view-nav button { min-height: 40px; padding: 10px 14px; }
+      .actions button { min-height: 36px; }
+      .container { padding-top: 12px; padding-bottom: 20px; }
       .pbar-name { width: 118px; flex: 0 0 118px; }
       .pbar-trend { display: none; }
+      .attr-head { display: none; }
       .attr-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 0; }
       .attr-name, .attr-pe, .attr-tag { flex: none; text-align: left; }
       .attr-bars { flex-direction: column; gap: 6px; }
       .sliders { grid-template-columns: 1fr; }
     }
+    @media (max-width: 640px) {
+      .brand span.sub { display: none; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+    }
   </style>
 </head>
 <body>
+<a class="skip-link" href="#mainContent">跳至主内容</a>
 <header>
-  <div class="brand">
-    <span>Quantamental Studio · 量化基本面与智能资管平台</span>
-    <span class="sub">基本面估值锚 · 杜邦与DCF · 组合风控与多模型资产配置</span>
-  </div>
-  <div class="actions">
-    <span id="syncStatusText" style="font-size:12px;color:#cbd5e1;">就绪</span>
-    <button class="dark-btn" onclick="openAddModal()">+ 添加股票 / 赛道</button>
-    <button class="dark-btn" onclick="openSettingsModal()">AI 模型设置</button>
-    <button class="primary" id="syncAllBtn" onclick="triggerSyncAll()">全池抓取更新</button>
+  <div class="wrap-inner header-inner">
+    <div class="brand">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <rect x="2.5" y="2.5" width="19" height="19" rx="4" stroke="#3b82f6" stroke-width="1.8"/>
+        <path d="M7 16V12M12 16V7.5M17 16V10" stroke="#f8fafc" stroke-width="2" stroke-linecap="round"/>
+        <circle cx="17" cy="7.5" r="1.5" fill="#10b981"/>
+      </svg>
+      <h1>Quantamental Studio · 量化基本面与智能资管平台</h1>
+      <span class="sub">基本面估值锚 · 杜邦与DCF · 组合风控与多模型资产配置</span>
+    </div>
+    <div class="actions">
+      <span id="syncStatusText" style="font-size:12px;color:#cbd5e1;">就绪</span>
+      <button class="dark-btn" onclick="openAddModal()">+ 添加股票 / 赛道</button>
+      <button class="dark-btn" onclick="openSettingsModal()">AI 模型设置</button>
+      <button class="primary" id="syncAllBtn" onclick="triggerSyncAll()">全池抓取更新</button>
+    </div>
   </div>
 </header>
 
-<nav class="view-nav">
-  <button class="on" data-view="daily" onclick="switchView('daily')">今日速览</button>
-  <button data-view="radar" onclick="switchView('radar')">个股雷达</button>
-  <button data-view="compare" onclick="switchView('compare')">行业比较</button>
-  <button data-view="portfolio" onclick="switchView('portfolio')">资管与风控实验室</button>
-  <button data-view="risk" onclick="switchView('risk')">风险监测</button>
+<nav class="view-nav" aria-label="主导航">
+  <div class="wrap-inner view-nav-inner">
+    <button class="on" data-view="daily" onclick="switchView('daily')">今日速览</button>
+    <button data-view="radar" onclick="switchView('radar')">个股雷达</button>
+    <button data-view="compare" onclick="switchView('compare')">行业比较</button>
+    <button data-view="portfolio" onclick="switchView('portfolio')">资管与风控实验室</button>
+    <button data-view="risk" onclick="switchView('risk')">风险监测</button>
+  </div>
 </nav>
-<div class="container">
+<main id="mainContent" class="wrap-inner container">
   <div id="viewDaily" class="view on">
     <div class="daily-topbar">
       <div class="toolbar">
-        <strong>估值速览</strong>
+        <h2 class="card-title">估值速览</h2>
         <span id="dailyMarketBadge" class="badge b-gray" style="display:none;"></span>
         <select id="dailyDate" onchange="loadDaily()" style="width:136px;"></select>
         <span class="th-sub" id="dailyStamp"></span>
@@ -614,7 +762,7 @@
 
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header">
-        <strong>估值分位榜</strong>
+        <h2 class="card-title">估值分位榜</h2>
         <span class="th-sub">条越短越便宜 · 黑竖线为上一交易日位置 · 右侧绿=变便宜、红=变贵</span>
       </div>
       <div id="dailyBars" style="padding:12px 16px 16px;"></div>
@@ -623,7 +771,7 @@
     <div class="card" style="margin-bottom:16px;">
       <div class="card-header">
         <div class="toolbar">
-          <strong id="attrTitle">这一月，估值为什么变了</strong>
+          <h2 class="card-title" id="attrTitle">这一月，估值为什么变了</h2>
           <select id="attrWindow" onchange="loadDaily()" style="width:104px;">
             <option value="7">近一周</option>
             <option value="30" selected>近一月</option>
@@ -637,7 +785,7 @@
 
     <div class="card">
       <div class="card-header">
-        <strong id="dailyChangesTitle">最近两个交易日比，变了什么</strong>
+        <h2 class="card-title" id="dailyChangesTitle">最近两个交易日比，变了什么</h2>
         <span class="th-sub" id="dailyChgCount"></span>
       </div>
       <div id="dailyChanges" style="padding:8px 16px 16px;"></div>
@@ -716,7 +864,7 @@
 
     <div class="card" id="detailCard">
       <div class="card-header">
-        <strong id="detailTitle">标的基本面与估值拆解</strong>
+        <h2 class="card-title" id="detailTitle">标的基本面与估值拆解</h2>
         <div class="toolbar" id="detailActions"></div>
       </div>
       <div class="detail-body" id="detailBody">
@@ -739,7 +887,7 @@
     </div>
     <div class="card">
       <div class="card-header">
-        <strong>赛道内标的横向对比明细</strong>
+        <h2 class="card-title">赛道内标的横向对比明细</h2>
         <span class="th-sub">综合评估相对估值、ROE、扣非增速、现金流与时间成本后安全边际</span>
       </div>
       <div class="table-wrap">
@@ -762,7 +910,7 @@
     <div class="card" style="margin-bottom:14px;">
       <div class="card-header">
         <div class="toolbar">
-          <strong>智能资产配置与组合风控诊断平台</strong>
+          <h2 class="card-title">智能资产配置与组合风控诊断平台</h2>
           <button class="preset-btn" onclick="PortfolioLab.applyTemplate('all_weather')">模板A：全天候股债黄金</button>
           <button class="preset-btn" onclick="PortfolioLab.applyTemplate('tech_growth')">模板B：高弹性科技成长</button>
           <button class="preset-btn" onclick="PortfolioLab.applyTemplate('fund_mix')">模板C：含场外基金混搭</button>
@@ -894,7 +1042,7 @@
     <div class="card">
       <div class="card-header">
         <div class="toolbar">
-          <strong>风险体检全池排行（含低估值陷阱识别）</strong>
+          <h2 class="card-title">风险体检全池排行（含低估值陷阱识别）</h2>
           <select id="riskGradeFilter" onchange="renderRiskTable()">
             <option value="">全部等级</option>
             <option value="high">高风险 (≥60分)</option>
@@ -917,7 +1065,13 @@
     </div>
   </div>
 
-</div><!-- /container -->
+</main><!-- /#mainContent -->
+<footer class="site-footer">
+  <div class="wrap-inner footer-inner">
+    <span>Quantamental Studio · 数据源：BaoStock · 东财数据中心 · 新浪财经</span>
+    <span>仅作量化基本面与组合风控研究参考，不构成投资建议</span>
+  </div>
+</footer>
 
 <!-- 添加股票 / 赛道弹窗 -->
 <div class="modal-backdrop" id="addModal">

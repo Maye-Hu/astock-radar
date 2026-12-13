@@ -3,14 +3,14 @@
  * 统一配色、字体、悬停交互与自适应缩放规范。
  */
 (function (global) {
-  const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
+  const FONT = '"IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif';
   const PALETTE = {
     blue: "#1e40af",
     sky: "#0369a1",
     green: "#047857",
     amber: "#b45309",
     red: "#b91c1c",
-    purple: "#6d28d9",
+    teal: "#0f766e",
     slate: "#475569",
     muted: "#64748b",
     grid: "#eef2f6",
@@ -70,7 +70,7 @@
         name: "权益乘数 (倍)",
         type: "scatter",
         mode: "lines+markers",
-        line: { color: PALETTE.purple, width: 2.5, dash: "dot" },
+        line: { color: PALETTE.teal, width: 2.5, dash: "dot" },
         marker: { size: 7 },
         yaxis: "y2",
       },
@@ -399,10 +399,10 @@
     }
     const markerStyles = {
       current: { color: "#475569", symbol: "circle", size: 13, pos: "bottom right" },
-      max_sharpe: { color: "#dc2626", symbol: "star", size: 16, pos: "top center" },
-      min_var: { color: "#059669", symbol: "diamond", size: 13, pos: "bottom left" },
-      risk_parity: { color: "#d97706", symbol: "triangle-up", size: 14, pos: "top right" },
-      black_litterman: { color: "#7c3aed", symbol: "pentagon", size: 14, pos: "middle right" },
+      max_sharpe: { color: "#b91c1c", symbol: "star", size: 16, pos: "top center" },
+      min_var: { color: "#047857", symbol: "diamond", size: 13, pos: "bottom left" },
+      risk_parity: { color: "#b45309", symbol: "triangle-up", size: 14, pos: "top right" },
+      black_litterman: { color: "#0f766e", symbol: "pentagon", size: 14, pos: "middle right" },
     };
     Object.entries(ef.markers || {}).forEach(([key, m]) => {
       const st = markerStyles[key] || { color: PALETTE.blue, symbol: "circle", size: 12, pos: "top center" };
@@ -440,10 +440,10 @@
     const bt = opt.backtest;
     const cfg = [
       ["current", "当前组合", "#64748b", "dot"],
-      ["max_sharpe", "最大夏普 (MVO)", "#dc2626", "solid"],
-      ["min_var", "最小方差", "#059669", "solid"],
-      ["risk_parity", "风险平价 (RP)", "#d97706", "solid"],
-      ["black_litterman", "Black-Litterman", "#7c3aed", "dash"],
+      ["max_sharpe", "最大夏普 (MVO)", "#b91c1c", "solid"],
+      ["min_var", "最小方差", "#047857", "solid"],
+      ["risk_parity", "风险平价 (RP)", "#b45309", "solid"],
+      ["black_litterman", "Black-Litterman", "#0f766e", "dash"],
     ];
     const traces = cfg.map(([k, name, color, dash]) => ({
       x: bt.dates,
