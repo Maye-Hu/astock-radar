@@ -635,11 +635,11 @@
     .attr-head-col { flex: 1 1 auto; text-align: center; white-space: nowrap; }
     .attr-head-col small { font-weight: 400; color: var(--subtle); font-size: 10.5px; margin-left: 3px; }
     .attr-rail { flex: 1 1 auto; min-width: 84px; height: 10px; position: relative; background: #f1f5f9; border-radius: 4px; }
-    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; transform: translateX(-0.5px); background: #94a3b8; z-index: 1; }
-    .attr-fill { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; opacity: .92; z-index: 2; min-width: 6px; max-width: calc(50% - 3px); }
-    .attr-fill.pos { left: calc(50% + 2.5px); background: var(--red); }
-    .attr-fill.neg { right: calc(50% + 2.5px); background: var(--green); }
-    .attr-zero { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; border: 1.5px solid #fff; transform: translate(-50%, -50%); z-index: 3; }
+    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1.5px; transform: translateX(-0.75px); background: #1e293b; z-index: 1; }
+    .attr-fill { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; opacity: .92; z-index: 2; min-width: 6px; max-width: calc(50% - 3.5px); }
+    .attr-fill.pos { left: calc(50% + 3px); background: var(--red); }
+    .attr-fill.neg { right: calc(50% + 3px); background: var(--green); }
+    .attr-zero { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: #64748b; border: 1.5px solid #fff; transform: translate(-50%, -50%); z-index: 3; }
     .attr-val { flex: 0 0 48px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
     .attr-val-flat { color: #94a3b8; }
     .attr-pe { flex: 0 0 60px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
