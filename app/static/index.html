@@ -626,24 +626,26 @@
     .attr-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
     .attr-row:last-child { border-bottom: none; }
     .attr-head { min-height: 28px; color: var(--muted); font-size: 11.5px; font-weight: 600; border-bottom: 1px solid var(--border); }
-    .attr-name { flex: 0 0 152px; min-width: 0; }
+    .attr-name { flex: 0 0 140px; min-width: 0; }
     .attr-nm { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .attr-sub { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .attr-bars { flex: 1 1 auto; display: flex; gap: 14px; min-width: 0; }
+    .attr-bars { flex: 1 1 auto; display: flex; gap: 10px; min-width: 0; }
     .attr-bar { flex: 1 1 0; display: flex; align-items: center; gap: 6px; min-width: 0; }
     .attr-lbl { display: none; flex: 0 0 32px; color: var(--muted); font-size: 11.5px; }
     .attr-head-col { flex: 1 1 auto; text-align: center; white-space: nowrap; }
     .attr-head-col small { font-weight: 400; color: var(--subtle); font-size: 10.5px; margin-left: 3px; }
-    .attr-rail { flex: 1 1 auto; min-width: 84px; height: 10px; position: relative; background: #f1f5f9; border-radius: 4px; }
-    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1.5px; transform: translateX(-0.75px); background: #1e293b; z-index: 1; }
-    .attr-fill { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; opacity: .92; z-index: 2; min-width: 6px; max-width: calc(50% - 3.5px); }
+    .attr-scale-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 999px; font-size: 10.5px; font-weight: 500; line-height: 1.5; background: #eef2f7; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .attr-scale-tag.zoomed { background: var(--amber-soft); color: var(--amber); border: 1px solid #fde68a; font-weight: 600; }
+    .attr-rail { flex: 1 1 auto; min-width: 96px; height: 12px; position: relative; background: #f1f5f9; border-radius: 4px; }
+    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 2px; transform: translateX(-1px); background: #1e293b; z-index: 1; }
+    .attr-fill { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; opacity: .94; z-index: 2; min-width: 6px; max-width: calc(50% - 3.5px); }
     .attr-fill.pos { left: calc(50% + 3px); background: var(--red); }
     .attr-fill.neg { right: calc(50% + 3px); background: var(--green); }
-    .attr-zero { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: #64748b; border: 1.5px solid #fff; transform: translate(-50%, -50%); z-index: 3; }
-    .attr-val { flex: 0 0 48px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .attr-zero { position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; border-radius: 50%; background: #475569; border: 1.5px solid #fff; transform: translate(-50%, -50%); z-index: 3; }
+    .attr-val { flex: 0 0 44px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
     .attr-val-flat { color: #94a3b8; }
-    .attr-pe { flex: 0 0 60px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-    .attr-tag { flex: 0 0 144px; text-align: right; font-size: 12px; }
+    .attr-pe { flex: 0 0 54px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .attr-tag { flex: 0 0 132px; text-align: right; font-size: 12px; }
     .attr-hint { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 10px; margin-bottom: 8px; line-height: 1.55; }
     .tone-good, .tone-buy { color: var(--green); }
     .tone-rich, .tone-bad { color: var(--red); }
@@ -783,6 +785,10 @@
             <option value="30" selected>近一月</option>
             <option value="90">近一季</option>
           </select>
+          <div class="range-tabs" id="attrScaleTabs" style="margin-left:4px;">
+            <button type="button" class="on" data-attr-scale="col" onclick="setAttrScale('col')" title="股价、盈利、行业各自按本列最大值展开，小幅度变动也能看清内部差异">按列缩放</button>
+            <button type="button" data-attr-scale="shared" onclick="setAttrScale('shared')" title="三列共用同一把尺子，直接对比股价与盈利的绝对贡献大小">三列同尺</button>
+          </div>
         </div>
         <span class="th-sub" id="attrSub">对数分解：PE 变化 = 股价推动 + 盈利推动（盈利增速取负号）+ 行业参照 · 红=推高估值，绿=压低估值</span>
       </div>
@@ -2272,7 +2278,17 @@
     return d <= 8 ? "一周" : d >= 60 ? "一季" : "一月";
   }
 
-  function attrBar(label, val, maxAbs) {
+  let attrScaleMode = "col";
+  let lastAttrData = null, lastAttrWin = 30;
+  function setAttrScale(mode) {
+    attrScaleMode = mode === "shared" ? "shared" : "col";
+    document.querySelectorAll("#attrScaleTabs button").forEach(b =>
+      b.classList.toggle("on", b.dataset.attrScale === attrScaleMode));
+    if (lastAttrData) renderDailyAttribution(lastAttrData, lastAttrWin);
+  }
+  window.setAttrScale = setAttrScale;
+
+  function attrBar(label, val, maxAbs, scaleHint) {
     if (val == null) {
       return `<div class="attr-bar"><span class="attr-lbl">${label}</span><div class="attr-rail"></div><span class="attr-val attr-val-flat">—</span></div>`;
     }
@@ -2283,13 +2299,15 @@
         <span class="attr-val attr-val-flat">0.0</span></div>`;
     }
     const pos = rounded > 0;
-    const pct = Math.min(47, (Math.abs(val) / maxAbs) * 47);
-    return `<div class="attr-bar" title="${label}推动：${val > 0 ? "+" : ""}${val.toFixed(2)}（统一量尺 ±${maxAbs.toFixed(1)}，小值保留最小可见宽度）"><span class="attr-lbl">${label}</span>
+    const pct = Math.min(46, (Math.abs(val) / maxAbs) * 46);
+    return `<div class="attr-bar" title="${label}推动：${val > 0 ? "+" : ""}${val.toFixed(2)}（${scaleHint} ±${maxAbs.toFixed(1)}）"><span class="attr-lbl">${label}</span>
       <div class="attr-rail"><div class="attr-fill ${pos ? "pos" : "neg"}" style="width:${pct.toFixed(2)}%"></div></div>
       <span class="attr-val" style="color:${pos ? "var(--red)" : "var(--green)"}">${pos ? "+" : ""}${rounded.toFixed(1)}</span></div>`;
   }
 
   function renderDailyAttribution(a, winDays) {
+    lastAttrData = a;
+    lastAttrWin = winDays;
     const box = document.getElementById("dailyAttr");
     if (!box) return;
     const realDays = (a && a.days) || winDays || 30;
@@ -2304,18 +2322,29 @@
     if (subEl) {
       subEl.textContent = `${a.dates[0]} → ${a.dates[1]}（${a.days} 个交易日，${a.total} 只可归因）· 对数分解：PE 变化 = 股价推动 + 盈利推动（取负号）+ 行业参照 · 红=推高估值，绿=压低`;
     }
-    const maxAbs = Math.max(1, ...a.rows.map(r => Math.max(
-      Math.abs(r.g_price || 0), Math.abs(r.g_eps || 0), Math.abs(r.g_sector || 0))));
+    const maxPrice = Math.max(0, ...a.rows.map(r => Math.abs(r.g_price || 0)));
     const maxEps = Math.max(0, ...a.rows.map(r => Math.abs(r.g_eps || 0)));
+    const maxSec = Math.max(0, ...a.rows.map(r => Math.abs(r.g_sector || 0)));
+    const globalMax = Math.max(1, maxPrice, maxEps, maxSec);
+    const isCol = attrScaleMode === "col";
+    const sPrice = isCol ? Math.max(0.1, maxPrice) : globalMax;
+    const sEps = isCol ? Math.max(0.1, maxEps) : globalMax;
+    const sSec = isCol ? Math.max(0.1, maxSec) : globalMax;
+    const epsZoomed = isCol && maxEps >= 0.05 && sEps < globalMax / 4;
+    const secZoomed = isCol && maxSec >= 0.05 && sSec < globalMax / 4;
+    const scaleHint = isCol ? "本列满格" : "三列同尺满格";
+
     const hint = (maxEps < 1.5 && realDays < 60)
-      ? `<div class="attr-hint">当前窗口（${a.dates[0]} → ${a.dates[1]}）多数标的未跨财报季，盈利项变动多在 ±1 以内（灰点表示基本无变动，微小非零值已留白并与中轴线分离）；切换右上角「近一季」可查看跨财报季的盈利推动。</div>`
+      ? `<div class="attr-hint">${isCol
+          ? `当前窗口（${a.dates[0]} → ${a.dates[1]}）未跨财报季，盈利变动多在 ±1 以内；已默认「按列缩放」（盈利满格 ±${maxEps.toFixed(1)}）以清晰展开列内差异，可切上方「三列同尺」看绝对占比，或切「近一季」看财报季推动。`
+          : `当前为「三列同尺」模式（满格 ±${globalMax.toFixed(1)}），因本窗口未跨财报季、盈利变动远小于股价，盈利条较短；切回「按列缩放」可放大看清盈利列内差异。`}</div>`
       : "";
     const head = `<div class="attr-row attr-head">
       <div class="attr-name">标的 · 分位变化</div>
       <div class="attr-bars">
-        <div class="attr-bar"><span class="attr-head-col">股价推动 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
-        <div class="attr-bar"><span class="attr-head-col">盈利推动 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
-        <div class="attr-bar"><span class="attr-head-col">行业参照 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">股价推动<span class="attr-scale-tag">±${(isCol ? maxPrice : globalMax).toFixed(1)}</span></span><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">盈利推动<span class="attr-scale-tag${epsZoomed ? " zoomed" : ""}">±${(isCol ? maxEps : globalMax).toFixed(1)}${epsZoomed ? " 放大" : ""}</span></span><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">行业参照<span class="attr-scale-tag${secZoomed ? " zoomed" : ""}">±${(isCol ? maxSec : globalMax).toFixed(1)}${secZoomed ? " 放大" : ""}</span></span><span class="attr-val">贡献</span></div>
       </div>
       <div class="attr-pe">PE 变化</div>
       <div class="attr-tag">结论</div>
@@ -2327,9 +2356,9 @@
       return `<div class="attr-row" title="${r.sector_name || ""}">
         <div class="attr-name"><div class="attr-nm">${r.name}</div><div class="attr-sub">${r.symbol} · ${pctTxt}</div></div>
         <div class="attr-bars">
-          ${attrBar("股价", r.g_price, maxAbs)}
-          ${attrBar("盈利", r.g_eps == null ? null : -r.g_eps, maxAbs)}
-          ${attrBar("行业", r.g_sector, maxAbs)}
+          ${attrBar("股价", r.g_price, sPrice, scaleHint)}
+          ${attrBar("盈利", r.g_eps == null ? null : -r.g_eps, sEps, scaleHint)}
+          ${attrBar("行业", r.g_sector, sSec, scaleHint)}
         </div>
         <div class="attr-pe" style="color:${peColor}">${r.g_pe > 0 ? "+" : ""}${r.g_pe.toFixed(1)}</div>
         <div class="attr-tag tone-${r.tone}">${r.verdict}</div>
@@ -2339,7 +2368,8 @@
       读法：三根条都是「对市盈率的推动」（对数口径，股价推动 + 盈利推动 ≈ PE 变化）。
       盈利条取负号——<b>盈利上修时向左（压低 PE）</b>，盈利下修时向右。
       行业条是同赛道 PE 中位数的变化，用来区分「行业整体」和「个股自身」。
-      绿=压低估值，红=推高估值；中轴灰点 = 基本无变动（|贡献|&lt;0.05），非零色块与中轴线留有间隙并保底最小宽度，便于辨认方向。
+      绿=压低估值，红=推高估值；中轴灰点 = 基本无变动（|贡献|&lt;0.05）。
+      默认「按列缩放」以清晰展示各列内部差异（表头标有每列满格刻度），点击上方「三列同尺」可横向对比绝对贡献大小。
     </div>`;
     box.innerHTML = hint + head + rows + foot;
   }
