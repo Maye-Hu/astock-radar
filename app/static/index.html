@@ -626,20 +626,25 @@
     .attr-row { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
     .attr-row:last-child { border-bottom: none; }
     .attr-head { min-height: 28px; color: var(--muted); font-size: 11.5px; font-weight: 600; border-bottom: 1px solid var(--border); }
-    .attr-name { flex: 0 0 164px; min-width: 0; }
+    .attr-name { flex: 0 0 152px; min-width: 0; }
     .attr-nm { font-size: 12.5px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .attr-sub { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    .attr-bars { flex: 1 1 auto; display: flex; gap: 12px; min-width: 0; }
-    .attr-bar { flex: 1 1 0; display: flex; align-items: center; gap: 5px; min-width: 0; }
-    .attr-lbl { flex: 0 0 28px; color: var(--muted); font-size: 11.5px; }
-    .attr-rail { flex: 1 1 auto; height: 9px; position: relative; background: #f1f5f9; border-radius: 3px; }
-    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; background: var(--border-strong); }
-    .attr-fill { position: absolute; top: 0; bottom: 0; border-radius: 2px; opacity: .88; }
-    .attr-fill.pos { left: 50%; background: var(--red); }
-    .attr-fill.neg { right: 50%; background: var(--green); }
-    .attr-val { flex: 0 0 50px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
-    .attr-pe { flex: 0 0 64px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
-    .attr-tag { flex: 0 0 152px; text-align: right; font-size: 12px; }
+    .attr-bars { flex: 1 1 auto; display: flex; gap: 14px; min-width: 0; }
+    .attr-bar { flex: 1 1 0; display: flex; align-items: center; gap: 6px; min-width: 0; }
+    .attr-lbl { display: none; flex: 0 0 32px; color: var(--muted); font-size: 11.5px; }
+    .attr-head-col { flex: 1 1 auto; text-align: center; white-space: nowrap; }
+    .attr-head-col small { font-weight: 400; color: var(--subtle); font-size: 10.5px; margin-left: 3px; }
+    .attr-rail { flex: 1 1 auto; min-width: 84px; height: 10px; position: relative; background: #f1f5f9; border-radius: 4px; }
+    .attr-rail::before { content: ""; position: absolute; left: 50%; top: -2px; bottom: -2px; width: 1px; transform: translateX(-0.5px); background: #94a3b8; z-index: 1; }
+    .attr-fill { position: absolute; top: 1px; bottom: 1px; border-radius: 2px; opacity: .92; z-index: 2; min-width: 6px; max-width: calc(50% - 3px); }
+    .attr-fill.pos { left: calc(50% + 2.5px); background: var(--red); }
+    .attr-fill.neg { right: calc(50% + 2.5px); background: var(--green); }
+    .attr-zero { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; border-radius: 50%; background: #94a3b8; border: 1.5px solid #fff; transform: translate(-50%, -50%); z-index: 3; }
+    .attr-val { flex: 0 0 48px; text-align: right; font-size: 12px; font-variant-numeric: tabular-nums; }
+    .attr-val-flat { color: #94a3b8; }
+    .attr-pe { flex: 0 0 60px; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .attr-tag { flex: 0 0 144px; text-align: right; font-size: 12px; }
+    .attr-hint { font-size: 12px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 7px 10px; margin-bottom: 8px; line-height: 1.55; }
     .tone-good, .tone-buy { color: var(--green); }
     .tone-rich, .tone-bad { color: var(--red); }
     .tone-sector { color: var(--teal); }
@@ -704,6 +709,7 @@
       .attr-row { flex-direction: column; align-items: stretch; gap: 6px; padding: 10px 0; }
       .attr-name, .attr-pe, .attr-tag { flex: none; text-align: left; }
       .attr-bars { flex-direction: column; gap: 6px; }
+      .attr-lbl { display: inline-block; }
       .sliders { grid-template-columns: 1fr; }
     }
     @media (max-width: 640px) {
@@ -2268,13 +2274,19 @@
 
   function attrBar(label, val, maxAbs) {
     if (val == null) {
-      return `<div class="attr-bar"><span class="attr-lbl">${label}</span><div class="attr-rail"></div><span class="attr-val">—</span></div>`;
+      return `<div class="attr-bar"><span class="attr-lbl">${label}</span><div class="attr-rail"></div><span class="attr-val attr-val-flat">—</span></div>`;
     }
-    const w = Math.max(1.2, Math.min(50, Math.abs(val) / maxAbs * 50));
-    const pos = val >= 0;
-    return `<div class="attr-bar"><span class="attr-lbl">${label}</span>
-      <div class="attr-rail"><div class="attr-fill ${pos ? "pos" : "neg"}" style="width:${w}%"></div></div>
-      <span class="attr-val" style="color:${pos ? "var(--red)" : "var(--green)"}">${val > 0 ? "+" : ""}${val.toFixed(1)}</span></div>`;
+    const rounded = Math.round(val * 10) / 10;
+    if (rounded === 0) {
+      return `<div class="attr-bar" title="${label}推动：${val.toFixed(2)}（基本无变动）"><span class="attr-lbl">${label}</span>
+        <div class="attr-rail"><div class="attr-zero"></div></div>
+        <span class="attr-val attr-val-flat">0.0</span></div>`;
+    }
+    const pos = rounded > 0;
+    const pct = Math.min(47, (Math.abs(val) / maxAbs) * 47);
+    return `<div class="attr-bar" title="${label}推动：${val > 0 ? "+" : ""}${val.toFixed(2)}（统一量尺 ±${maxAbs.toFixed(1)}，小值保留最小可见宽度）"><span class="attr-lbl">${label}</span>
+      <div class="attr-rail"><div class="attr-fill ${pos ? "pos" : "neg"}" style="width:${pct.toFixed(2)}%"></div></div>
+      <span class="attr-val" style="color:${pos ? "var(--red)" : "var(--green)"}">${pos ? "+" : ""}${rounded.toFixed(1)}</span></div>`;
   }
 
   function renderDailyAttribution(a, winDays) {
@@ -2294,12 +2306,16 @@
     }
     const maxAbs = Math.max(1, ...a.rows.map(r => Math.max(
       Math.abs(r.g_price || 0), Math.abs(r.g_eps || 0), Math.abs(r.g_sector || 0))));
+    const maxEps = Math.max(0, ...a.rows.map(r => Math.abs(r.g_eps || 0)));
+    const hint = (maxEps < 1.5 && realDays < 60)
+      ? `<div class="attr-hint">当前窗口（${a.dates[0]} → ${a.dates[1]}）多数标的未跨财报季，盈利项变动多在 ±1 以内（灰点表示基本无变动，微小非零值已留白并与中轴线分离）；切换右上角「近一季」可查看跨财报季的盈利推动。</div>`
+      : "";
     const head = `<div class="attr-row attr-head">
       <div class="attr-name">标的 · 分位变化</div>
       <div class="attr-bars">
-        <div class="attr-bar"><span class="attr-lbl">股价</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
-        <div class="attr-bar"><span class="attr-lbl">盈利</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
-        <div class="attr-bar"><span class="attr-lbl">行业</span><div class="attr-rail"></div><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">股价推动 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">盈利推动 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
+        <div class="attr-bar"><span class="attr-head-col">行业参照 <small>(- ← 0 → +)</small></span><span class="attr-val">贡献</span></div>
       </div>
       <div class="attr-pe">PE 变化</div>
       <div class="attr-tag">结论</div>
@@ -2323,9 +2339,9 @@
       读法：三根条都是「对市盈率的推动」（对数口径，股价推动 + 盈利推动 ≈ PE 变化）。
       盈利条取负号——<b>盈利上修时向左（压低 PE）</b>，盈利下修时向右。
       行业条是同赛道 PE 中位数的变化，用来区分「行业整体」和「个股自身」。
-      绿=压低估值，红=推高估值。
+      绿=压低估值，红=推高估值；中轴灰点 = 基本无变动（|贡献|&lt;0.05），非零色块与中轴线留有间隙并保底最小宽度，便于辨认方向。
     </div>`;
-    box.innerHTML = head + rows + foot;
+    box.innerHTML = hint + head + rows + foot;
   }
 
   function renderDaily(d, t) {
