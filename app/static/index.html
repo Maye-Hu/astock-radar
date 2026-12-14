@@ -2266,7 +2266,11 @@
       ]);
       data = d1; trend = t1; attr = a1;
     } catch (e) {
-      document.getElementById("dailyKpis").innerHTML = `<div class="empty-hint">读取失败：${e.message || e}</div>`;
+      const msg = `读取失败：${e.message || e}（若访问本机地址，请确认后端服务 127.0.0.1:8765 正在运行）`;
+      const kpiBox = document.getElementById("dailyKpis");
+      if (kpiBox) kpiBox.innerHTML = `<div class="empty-hint">${msg}</div>`;
+      const attrBox = document.getElementById("dailyAttr");
+      if (attrBox) attrBox.innerHTML = `<div class="empty-hint">${msg}</div>`;
       return;
     }
     renderDaily(data, trend);
